@@ -1,0 +1,19 @@
+name = "doomsday-ticket-watcher"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+TURNSTILE_SITE_KEY = "0x4AAAAAAGl30C57WBMEHe4i"
+PUBLIC_BASE_URL = "https://doomsday-ticket-watcher.sunvimama.workers.dev"
+
+[triggers]
+# Run continuously, including midnight and 10:00 Bangladesh time.
+crons = ["* * * * *"]
+
+[[kv_namespaces]]
+binding = "DOOMSDAY_STATE"
+id = "96d38f6a7e904b80a7aad9cce3937162"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
