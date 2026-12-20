@@ -29,6 +29,16 @@ function movieTitle(movie) {
   return movie.title?.en || movie.title?.bn || movie.slug || "Unknown movie";
 }
 
+// Only pass through posters on Star Cineplex's own CDN (allowed by the page CSP).
+function posterUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname === "cdn.kichole.com" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 // Star Cineplex movies a person can choose to be alerted about: everything
 // currently marked "now showing" or "coming soon" that is not archived.
 function watchableMovies(movies) {
@@ -51,6 +61,17 @@ function watchableMovies(movies) {
       releaseDate: typeof movie.localReleaseDate === "string"
         ? movie.localReleaseDate
         : typeof movie.releaseDate === "string" ? movie.releaseDate : null,
+      posterUrl: posterUrl(movie.posterUrl),
+      genres: Array.isArray(movie.genres)
+        ? movie.genres.filter((genre) => typeof genre === "string" && genre.length <= 30).slice(0, 3)
+        : [],
+      durationMinutes: Number.isInteger(movie.duration) && movie.duration > 0 ? movie.duration : null,
+      certificate: typeof movie.certificate === "string" && movie.certificate.length <= 8
+        ? movie.certificate
+        : null,
+      formats: Array.isArray(movie.formats)
+        ? movie.formats.filter((format) => typeof format === "string" && format.length <= 10).slice(0, 4)
+        : [],
     }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }

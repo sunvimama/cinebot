@@ -10,10 +10,11 @@
     >
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self'; script-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+      content="default-src 'self'; style-src 'self'; script-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data: https://cdn.kichole.com; object-src 'none'; base-uri 'none'; form-action 'self'"
     >
     <title>Doomsday Watch · Star Cineplex</title>
     <link rel="stylesheet" href="/styles.css">
+    <script src="/movie-picker.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -100,41 +101,41 @@
           <div id="show-list" class="show-list"></div>
         </section>
 
-        <section class="signup-panel" aria-labelledby="signup-heading">
+        <section class="signup-panel signup-wide" aria-labelledby="signup-heading">
           <div class="signup-copy">
             <p class="eyebrow">GET YOUR OWN ALERTS</p>
-            <h2 id="signup-heading">Share the ticket watch</h2>
-            <p>Pick any Star Cineplex movie that is now showing or coming soon. When new showtimes appear you get the seat-page link and the best free seats near the middle of the hall.</p>
+            <h2 id="signup-heading">Pick your movies</h2>
+            <p>Tap the posters of any Star Cineplex movies you want, now showing or coming soon. When new showtimes appear you get the seat-page link and the best free seats near the middle of the hall.</p>
           </div>
           <form id="signup-form" class="signup-form">
-            <fieldset class="movie-picker">
-              <legend>Movies to watch</legend>
-              <div id="movie-options" class="movie-options">
-                <p class="signup-note">Loading the Star Cineplex movie list…</p>
+            <div id="movie-picker"></div>
+            <div class="signup-checkout">
+              <div class="checkout-field">
+                <label for="signup-seats">Seats you need</label>
+                <select id="signup-seats" name="seats">
+                  <option value="1">1 seat</option>
+                  <option value="2" selected>2 seats</option>
+                  <option value="3">3 seats</option>
+                  <option value="4">4 seats</option>
+                  <option value="5">5 seats</option>
+                  <option value="6">6 seats</option>
+                </select>
               </div>
-            </fieldset>
-            <label for="signup-seats">How many seats do you usually need?</label>
-            <!-- Used to suggest that many seats side by side in each alert. -->
-            <select id="signup-seats" name="seats">
-              <option value="1">1</option>
-              <option value="2" selected>2</option>
-              <option value="3">3</option>
-              <option value="4">4</option>
-              <option value="5">5</option>
-              <option value="6">6</option>
-            </select>
-            <label for="signup-email">Email address</label>
-            <input
-              id="signup-email"
-              name="email"
-              type="email"
-              autocomplete="email"
-              maxlength="254"
-              required
-              placeholder="you@example.com"
-            >
-            <div id="turnstile-widget"></div>
-            <button id="signup-button" type="submit" disabled>Subscribe</button>
+              <div class="checkout-field checkout-email">
+                <label for="signup-email">Email address</label>
+                <input
+                  id="signup-email"
+                  name="email"
+                  type="email"
+                  autocomplete="email"
+                  maxlength="254"
+                  required
+                  placeholder="you@example.com"
+                >
+              </div>
+              <div id="turnstile-widget"></div>
+              <button id="signup-button" type="submit" disabled>Subscribe</button>
+            </div>
             <p id="signup-result" class="signup-result" role="status" aria-live="polite">
               Loading secure signup…
             </p>

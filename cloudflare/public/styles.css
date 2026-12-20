@@ -532,47 +532,6 @@ h2 {
   font-size: 12px;
 }
 
-.movie-picker {
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.movie-picker legend {
-  margin-bottom: 8px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.movie-options {
-  display: grid;
-  gap: 12px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  background: var(--night);
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.movie-group {
-  display: grid;
-  gap: 6px;
-}
-
-.movie-group-title {
-  margin: 0;
-  color: var(--accent-hot);
-  font-family: "DM Mono", monospace;
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.movie-option,
 .toggle {
   display: flex;
   align-items: center;
@@ -587,14 +546,8 @@ h2 {
   font-size: 12px;
 }
 
-.movie-option input,
 .toggle input {
   accent-color: var(--accent);
-}
-
-.movie-option small {
-  color: var(--subtle);
-  font-size: 10px;
 }
 
 .manage-main {
@@ -621,9 +574,6 @@ h2 {
   color: var(--good);
 }
 
-.manage-panel .movie-options {
-  max-height: 380px;
-}
 
 .manage-actions {
   display: flex;
@@ -904,5 +854,419 @@ h2 {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Movie picker: poster cards ---------- */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.signup-wide {
+  grid-template-columns: 1fr;
+  gap: 22px;
+}
+
+.signup-wide .signup-copy p:last-child {
+  max-width: 620px;
+}
+
+.signup-wide .signup-form {
+  justify-items: stretch;
+  gap: 14px;
+}
+
+.signup-form .visually-hidden {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+}
+
+.signup-form .picker-tab[aria-pressed="true"]:not(:disabled):hover {
+  background: #d7bcf4;
+  color: #211b2a;
+}
+
+.picker {
+  display: grid;
+  gap: 14px;
+}
+
+.picker-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.picker-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.signup-form .picker-tab,
+.picker-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.signup-form .picker-tab:not(:disabled):hover,
+.picker-tab:hover {
+  border-color: rgba(198, 157, 242, 0.5);
+  background: transparent;
+  color: var(--ink);
+}
+
+.signup-form .picker-tab[aria-pressed="true"],
+.picker-tab[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #211b2a;
+}
+
+.picker-tab-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: "DM Mono", monospace;
+  font-size: 10px;
+  text-align: center;
+}
+
+.picker-tab[aria-pressed="true"] .picker-tab-count {
+  background: rgba(33, 27, 42, 0.16);
+}
+
+.signup-form .picker-search,
+.picker-search {
+  width: min(260px, 100%);
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--night);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.picker-search:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.picker-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+}
+
+.picker-count {
+  color: var(--good);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.picker-count.picker-count-none {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.signup-form .picker-clear,
+.picker-clear {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.signup-form .picker-clear:not(:disabled):hover {
+  background: transparent;
+  color: var(--ink);
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+  grid-auto-rows: max-content;
+  align-content: start;
+  max-height: 660px;
+  overflow-y: auto;
+  padding: 4px 4px 4px 0;
+  scrollbar-color: var(--panel-lighter) transparent;
+}
+
+.picker-empty {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 30px 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.pick-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-lighter);
+  cursor: pointer;
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.pick-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(198, 157, 242, 0.45);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+.pick-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pick-card:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 12px 30px rgba(198, 157, 242, 0.18);
+}
+
+.pick-poster {
+  position: relative;
+  display: block;
+  flex: none;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: linear-gradient(150deg, #3a2d52, #1b1926 70%);
+}
+
+.pick-poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 300ms ease, filter 200ms ease;
+}
+
+.pick-card:hover .pick-poster img {
+  transform: scale(1.04);
+}
+
+.pick-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(245, 240, 233, 0.5);
+  font-family: "Space Grotesk", sans-serif;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.pick-poster::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent 28%, transparent 70%, rgba(0, 0, 0, 0.45));
+  pointer-events: none;
+}
+
+.pick-badge {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 8px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(19, 18, 27, 0.82);
+  color: var(--good);
+  font-family: "DM Mono", monospace;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pick-badge-coming-soon {
+  color: var(--accent-hot);
+}
+
+.pick-badge-other {
+  color: var(--muted);
+}
+
+.pick-check {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+  background: rgba(19, 18, 27, 0.55);
+  color: transparent;
+  font-size: 14px;
+  font-weight: 700;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.pick-card:has(input:checked) .pick-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #211b2a;
+  transform: scale(1.08);
+}
+
+.pick-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px 11px;
+}
+
+.pick-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-bottom: 4px;
+}
+
+.pick-info > :last-child {
+  margin-top: auto;
+}
+
+.pick-info > small:last-of-type {
+  margin-bottom: 10px;
+}
+
+.pick-meta,
+.pick-date {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.pick-date {
+  color: var(--subtle);
+}
+
+.pick-action {
+  margin-top: auto;
+  padding: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.pick-action::after {
+  content: "+ Add alert";
+}
+
+.pick-card:hover .pick-action {
+  border-color: rgba(198, 157, 242, 0.5);
+}
+
+.pick-card:has(input:checked) .pick-action {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #211b2a;
+}
+
+.pick-card:has(input:checked) .pick-action::after {
+  content: "✓ Alert on";
+}
+
+.signup-checkout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--night);
+}
+
+.checkout-field {
+  display: grid;
+  gap: 6px;
+}
+
+.checkout-email {
+  flex: 1 1 220px;
+}
+
+.signup-checkout select,
+.signup-checkout input {
+  min-height: 40px;
+}
+
+.signup-checkout button {
+  border-radius: 6px;
+}
+
+@media (max-width: 560px) {
+  .picker-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    max-height: 560px;
+  }
+
+  .picker-search {
+    width: 100%;
+  }
+
+  .signup-checkout > * {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pick-card:hover,
+  .pick-card:hover .pick-poster img {
+    transform: none;
   }
 }

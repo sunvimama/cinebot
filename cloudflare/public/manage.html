@@ -8,10 +8,11 @@
     <meta name="robots" content="noindex">
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: https://cdn.kichole.com; object-src 'none'; base-uri 'none'; form-action 'self'"
     >
     <title>Manage alerts · Doomsday Watch</title>
     <link rel="stylesheet" href="/styles.css">
+    <script src="/movie-picker.js" defer></script>
     <script src="/manage.js" defer></script>
   </head>
   <body>
@@ -56,15 +57,12 @@
             </div>
           </section>
 
-          <section class="signup-panel manage-panel" aria-labelledby="movies-heading">
+          <section class="signup-panel signup-wide manage-panel" aria-labelledby="movies-heading">
             <div class="signup-copy">
               <h2 id="movies-heading">Movies</h2>
-              <p>Tick a movie to get alerts for it. Untick it to cancel alerts for that movie.</p>
+              <p>Tap a poster to get alerts for that movie. Tap a selected poster again to cancel its alerts.</p>
             </div>
-            <fieldset class="movie-picker">
-              <legend>Movies to watch</legend>
-              <div id="movie-options" class="movie-options"></div>
-            </fieldset>
+            <div id="movie-picker"></div>
           </section>
 
           <div class="manage-actions">

@@ -6,7 +6,7 @@ const subscriberEmail = document.querySelector("#subscriber-email");
 const telegramState = document.querySelector("#telegram-state");
 const telegramButton = document.querySelector("#telegram-button");
 const seats = document.querySelector("#seats");
-const movieOptions = document.querySelector("#movie-options");
+const movieOptions = document.querySelector("#movie-picker");
 const saveButton = document.querySelector("#save-button");
 const unsubscribeButton = document.querySelector("#unsubscribe-button");
 
@@ -32,48 +32,9 @@ async function call(action, extra = {}) {
   return result;
 }
 
-function movieRow(movie, checked) {
-  const label = document.createElement("label");
-  label.className = "movie-option";
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  box.name = "movies";
-  box.value = movie.slug;
-  box.checked = checked;
-  const name = document.createElement("span");
-  name.textContent = movie.title;
-  label.append(box, name);
-  if (movie.note) {
-    const note = document.createElement("small");
-    note.textContent = movie.note;
-    label.append(note);
-  }
-  return label;
-}
-
-function renderMovies(catalogue, watched) {
-  const groups = [
-    ["Now showing", catalogue.nowShowing || []],
-    ["Coming soon", (catalogue.comingSoon || []).map((movie) => ({ ...movie, note: movie.releaseDate }))],
-  ];
-  const listed = new Set(groups.flatMap(([, movies]) => movies.map(({ slug }) => slug)));
-  const unlisted = watched
-    .filter((slug) => !listed.has(slug))
-    .map((slug) => ({ slug, title: slug, note: "no longer listed" }));
-  if (unlisted.length) groups.push(["Other movies you watch", unlisted]);
-
-  movieOptions.replaceChildren(...groups
-    .filter(([, movies]) => movies.length > 0)
-    .map(([title, movies]) => {
-      const group = document.createElement("div");
-      group.className = "movie-group";
-      const heading = document.createElement("p");
-      heading.className = "movie-group-title";
-      heading.textContent = title;
-      group.append(heading, ...movies.map((movie) => movieRow(movie, watched.includes(movie.slug))));
-      return group;
-    }));
-}
+const picker = window.createMoviePicker(movieOptions, {
+  emptyText: "No movies selected: you will not get any alerts.",
+});
 
 function renderSubscriber(subscriber) {
   current = subscriber;
@@ -114,7 +75,7 @@ form.addEventListener("submit", async (event) => {
   saveButton.disabled = true;
   try {
     const result = await call("save", {
-      movies: [...movieOptions.querySelectorAll("input[name=movies]:checked")].map((box) => box.value),
+      movies: picker.selected(),
       emailAlerts: emailAlerts.checked,
       telegramAlerts: telegramAlerts.checked,
       seats: Number(seats.value),
@@ -162,7 +123,7 @@ async function start() {
       fetch("/api/movies").then((response) => (response.ok ? response.json() : {})),
     ]);
     renderSubscriber(settings.subscriber);
-    renderMovies(catalogue, settings.subscriber.movies);
+    picker.setMovies(catalogue, settings.subscriber.movies);
     form.hidden = false;
     setStatus("Change anything below, then press Save changes.");
   } catch (error) {

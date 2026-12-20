@@ -14,7 +14,7 @@ const signupEmail = document.querySelector("#signup-email");
 const signupButton = document.querySelector("#signup-button");
 const signupResult = document.querySelector("#signup-result");
 const turnstileContainer = document.querySelector("#turnstile-widget");
-const movieOptions = document.querySelector("#movie-options");
+const movieOptions = document.querySelector("#movie-picker");
 const signupSeats = document.querySelector("#signup-seats");
 const manageForm = document.querySelector("#manage-form");
 const manageEmail = document.querySelector("#manage-email");
@@ -31,50 +31,22 @@ function setManageMessage(message, type = "") {
   manageResult.className = `signup-result${type ? ` ${type}` : ""}`;
 }
 
-function movieGroup(title, movies) {
-  const group = document.createElement("div");
-  group.className = "movie-group";
-  const heading = document.createElement("p");
-  heading.className = "movie-group-title";
-  heading.textContent = title;
-  group.append(heading);
-  for (const movie of movies) {
-    const label = document.createElement("label");
-    label.className = "movie-option";
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.name = "movies";
-    box.value = movie.slug;
-    box.checked = movie.slug === "avengers-doomsday";
-    const name = document.createElement("span");
-    name.textContent = movie.title;
-    label.append(box, name);
-    if (movie.status === "coming-soon" && movie.releaseDate) {
-      const date = document.createElement("small");
-      date.textContent = movie.releaseDate;
-      label.append(date);
-    }
-    group.append(label);
-  }
-  return group;
-}
+const picker = window.createMoviePicker(movieOptions, {
+  emptyText: "No movies selected yet. Tap a poster to add it.",
+});
 
 async function loadMovies() {
   try {
     const response = await fetch("/api/movies");
     if (!response.ok) throw new Error();
-    const { nowShowing = [], comingSoon = [] } = await response.json();
-    movieOptions.replaceChildren(
-      ...(nowShowing.length ? [movieGroup("Now showing", nowShowing)] : []),
-      ...(comingSoon.length ? [movieGroup("Coming soon", comingSoon)] : []),
-    );
+    picker.setMovies(await response.json(), ["avengers-doomsday"]);
   } catch {
-    movieOptions.textContent = "Could not load the movie list. Refresh to try again.";
+    picker.showError("Could not load the movie list. Refresh to try again.");
   }
 }
 
 function selectedMovies() {
-  return [...movieOptions.querySelectorAll("input[name=movies]:checked")].map((box) => box.value);
+  return picker.selected();
 }
 
 function setSignupMessage(message, type = "") {
