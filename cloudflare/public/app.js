@@ -39,7 +39,7 @@ async function loadMovies() {
   try {
     const response = await fetch("/api/movies");
     if (!response.ok) throw new Error();
-    picker.setMovies(await response.json(), ["avengers-doomsday"]);
+    picker.setMovies(await response.json(), []);
   } catch {
     picker.showError("Could not load the movie list. Refresh to try again.");
   }

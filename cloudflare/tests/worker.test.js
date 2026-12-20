@@ -750,6 +750,7 @@ test("manage link changes movies, stops alerts, and unsubscribes", async () => {
       emailAlerts: true,
       telegramAlerts: true,
       telegramConnected: true,
+      owner: false,
     });
 
     const rejected = await manage({
@@ -863,6 +864,100 @@ test("manage-link request emails an unsubscribed address that it has no alerts",
     assert.equal(sent[0].to, "nobody@example.com");
     assert.match(sent[0].text, /no active subscription/);
     assert.match(sent[0].text, /https:\/\/watcher\.example\//);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("owner can pause alerts and choose movies through the manage link", async () => {
+  const originalFetch = globalThis.fetch;
+  const log = [];
+  let shows = [];
+  globalThis.fetch = catalogueFetch({
+    shows: () => shows,
+    log,
+    extra: (url) => (url.includes("turnstile")
+      ? Response.json({ success: true, hostname: "watcher.example" })
+      : null),
+  });
+  const kv = memoryKV();
+  const env = {
+    DOOMSDAY_STATE: kv,
+    TELEGRAM_BOT_TOKEN: "bot-token",
+    TELEGRAM_CHAT_ID: "owner-chat",
+    TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+    EMAIL_WEBHOOK_URL: "https://script.example/relay",
+    EMAIL_WEBHOOK_SECRET: "relay-secret",
+    PUBLIC_BASE_URL: "https://watcher.example",
+    TURNSTILE_SITE_KEY: "site",
+    TURNSTILE_SECRET_KEY: "secret",
+    OWNER_EMAIL: "Owner@Example.com",
+  };
+
+  try {
+    // Asking for a manage link with the owner address emails an owner link.
+    await worker.fetch(new Request("https://watcher.example/api/manage-link", {
+      method: "POST",
+      body: JSON.stringify({ email: "owner@example.com", turnstileToken: "ok" }),
+    }), env);
+    const linkEmail = log.find(({ channel }) => channel === "email");
+    assert.equal(linkEmail.body.to, "owner@example.com");
+    const token = linkEmail.body.text.match(/manage#token=([a-f0-9]{40})/)[1];
+    const manage = async (body) => (await worker.fetch(new Request("https://watcher.example/api/manage", {
+      method: "POST",
+      body: JSON.stringify({ token, ...body }),
+    }), env)).json();
+
+    const view = await manage({ action: "get" });
+    assert.equal(view.subscriber.owner, true);
+    assert.deepEqual(view.subscriber.movies, ["avengers-doomsday"]);
+
+    // Watch Dune only, with email off.
+    await manage({ action: "save", movies: ["dune-part-three"], emailAlerts: false, telegramAlerts: true, seats: 1 });
+    log.length = 0;
+    shows = [
+      show("doom-new", { date: futureDate(), time: "14:00" }),
+      show("dune-new", { movieId: "dune-id", date: futureDate(), time: "15:00" }),
+    ];
+    await worker.scheduled({}, env);
+    const ownerTelegram = log.filter(({ channel, body }) => channel === "telegram" && body.chat_id === "owner-chat");
+    assert.equal(ownerTelegram.length, 1);
+    assert.match(ownerTelegram[0].body.text, /dune-new/);
+    assert.doesNotMatch(ownerTelegram[0].body.text, /doom-new/);
+    assert.equal(log.filter(({ channel }) => channel === "email").length, 0);
+
+    // Stop everything: no more owner messages for new shows.
+    const stopped = await manage({ action: "unsubscribe" });
+    assert.equal(stopped.subscriber.emailAlerts, false);
+    assert.equal(stopped.subscriber.telegramAlerts, false);
+    log.length = 0;
+    shows = [...shows, show("dune-later", { movieId: "dune-id", date: futureDate(3), time: "15:00" })];
+    await worker.scheduled({}, env);
+    assert.equal(log.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("owner Telegram /stop pauses owner Telegram alerts", async () => {
+  const originalFetch = globalThis.fetch;
+  const log = [];
+  globalThis.fetch = catalogueFetch({ shows: () => [], log });
+  const kv = memoryKV();
+  try {
+    await worker.fetch(new Request("https://watcher.example/api/telegram-webhook", {
+      method: "POST",
+      headers: { "x-telegram-bot-api-secret-token": "webhook-secret" },
+      body: JSON.stringify({ message: { chat: { id: 777, type: "private" }, text: "/stop" } }),
+    }), {
+      DOOMSDAY_STATE: kv,
+      TELEGRAM_BOT_TOKEN: "bot-token",
+      TELEGRAM_CHAT_ID: "777",
+      TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+      PUBLIC_BASE_URL: "https://watcher.example",
+    });
+    assert.equal(JSON.parse(kv.values.get("owner-prefs-v1")).telegramAlerts, false);
+    assert.match(log[0].body.text, /Owner Telegram alerts are stopped/);
   } finally {
     globalThis.fetch = originalFetch;
   }

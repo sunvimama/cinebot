@@ -7,6 +7,8 @@ const MOVIE_TITLE = "Avengers: Doomsday";
 const SCHEDULE_URL = "https://starcineplex.com/showtimes";
 const AVAILABILITY_URL = "https://api.kichole.com/inventory/api/shows";
 const STATE_KEY = "notification-state-v1";
+const OWNER_PREFS_KEY = "owner-prefs-v1";
+const OWNER_HASH = "owner";
 const SUBSCRIBER_ANNOUNCED_KEY = "subscriber-announced-v1";
 const STATUS_KEY = "latest-run-status-v1";
 const SUBSCRIBER_PREFIX = "subscriber:";
@@ -506,7 +508,9 @@ async function handleSignup(request, env) {
   const cooldownKey = `${SIGNUP_COOLDOWN_PREFIX}${hash}`;
   if (await env.DOOMSDAY_STATE.get(cooldownKey)) return genericReply;
 
-  const existing = await getSubscriber(env, hash);
+  const existing = email === ownerEmail(env)
+    ? await ensureOwnerToken(env)
+    : await getSubscriber(env, hash);
   if (existing?.active) {
     // Already subscribed: email a link to change movies or stop alerts.
     await sendManageLinkEmail(env, existing, publicUrl.origin);
@@ -595,7 +599,7 @@ async function sendManageLinkEmail(env, subscriber, origin) {
       "",
       "Keep this link to yourself: anyone with it can change your alerts. If you did not ask for it, you can ignore this email.",
     ].join("\n"),
-    subscriber.email,
+    subscriber.owner ? ownerEmail(env) : subscriber.email,
   );
 }
 
@@ -632,7 +636,9 @@ async function handleManageLinkRequest(request, env) {
   const hash = await emailKey(email);
   const cooldownKey = `${SIGNUP_COOLDOWN_PREFIX}${hash}`;
   if (!(await env.DOOMSDAY_STATE.get(cooldownKey))) {
-    const subscriber = await getSubscriber(env, hash);
+    const subscriber = email === ownerEmail(env)
+      ? await ensureOwnerToken(env)
+      : await getSubscriber(env, hash);
     if (subscriber?.active) {
       await sendManageLinkEmail(env, subscriber, publicUrl.origin);
     } else {
@@ -659,12 +665,61 @@ async function handleManageLinkRequest(request, env) {
   }, { status: 202 });
 }
 
+// The owner (TELEGRAM_CHAT_ID + the relay's EMAIL_TO inbox) is not a KV
+// subscriber, but gets the same settings, stored under OWNER_PREFS_KEY.
+function ownerEmail(env) {
+  return typeof env.OWNER_EMAIL === "string" ? env.OWNER_EMAIL.trim().toLowerCase() : "";
+}
+
+async function getOwnerRecord(env) {
+  const value = await env.DOOMSDAY_STATE.get(OWNER_PREFS_KEY);
+  const stored = value ? JSON.parse(value) : {};
+  return {
+    ...stored,
+    owner: true,
+    active: true,
+    emailVerified: true,
+    email: ownerEmail(env) || "the owner inbox (EMAIL_TO)",
+    telegramChatId: env.TELEGRAM_CHAT_ID ? String(env.TELEGRAM_CHAT_ID) : null,
+    unsubscribeToken: typeof stored.unsubscribeToken === "string" ? stored.unsubscribeToken : null,
+  };
+}
+
+async function saveOwnerRecord(env, record) {
+  const { movies, emailAlerts, telegramAlerts, seats, unsubscribeToken } = record;
+  await env.DOOMSDAY_STATE.put(OWNER_PREFS_KEY, JSON.stringify({
+    movies, emailAlerts, telegramAlerts, seats, unsubscribeToken,
+  }));
+}
+
+async function ensureOwnerToken(env) {
+  const owner = await getOwnerRecord(env);
+  if (!owner.unsubscribeToken) {
+    owner.unsubscribeToken = makeToken();
+    await saveOwnerRecord(env, owner);
+    await env.DOOMSDAY_STATE.put(`${UNSUBSCRIBE_PREFIX}${owner.unsubscribeToken}`, OWNER_HASH);
+  }
+  return owner;
+}
+
 async function subscriberForToken(env, token) {
   if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) return null;
   const hash = await env.DOOMSDAY_STATE.get(`${UNSUBSCRIBE_PREFIX}${token}`);
   if (!hash) return null;
+  if (hash === OWNER_HASH) {
+    const owner = await getOwnerRecord(env);
+    return owner.unsubscribeToken === token ? { hash, subscriber: owner } : null;
+  }
   const subscriber = await getSubscriber(env, hash);
   return subscriber?.active ? { hash, subscriber } : null;
+}
+
+async function saveManaged(env, hash, subscriber) {
+  if (subscriber.owner) {
+    await saveOwnerRecord(env, subscriber);
+  } else {
+    await env.DOOMSDAY_STATE.put(`${SUBSCRIBER_PREFIX}${hash}`, JSON.stringify(subscriber));
+  }
 }
 
 async function createTelegramLink(env, hash) {
@@ -687,6 +742,7 @@ function managedView(subscriber) {
     emailAlerts: prefs.emailAlerts,
     telegramAlerts: prefs.telegramAlerts,
     telegramConnected: Boolean(subscriber.telegramChatId),
+    owner: Boolean(subscriber.owner),
   };
 }
 
@@ -714,6 +770,7 @@ async function handleManage(request, env) {
   }
   const { hash, subscriber } = found;
   const subscriberKey = `${SUBSCRIBER_PREFIX}${hash}`;
+  const isOwner = Boolean(subscriber.owner);
 
   switch (payload.action) {
     case "get":
@@ -737,7 +794,7 @@ async function handleManage(request, env) {
       subscriber.telegramAlerts = payload.telegramAlerts;
       subscriber.seats = normalizeSeatCount(payload.seats);
       subscriber.updatedAt = new Date().toISOString();
-      await env.DOOMSDAY_STATE.put(subscriberKey, JSON.stringify(subscriber));
+      await saveManaged(env, hash, subscriber);
       return Response.json({
         ok: true,
         message: "Your alert settings are saved.",
@@ -746,18 +803,39 @@ async function handleManage(request, env) {
     }
 
     case "telegram-link":
+      if (isOwner) {
+        return Response.json({
+          ok: false,
+          error: "The owner Telegram chat is set in Cloudflare (TELEGRAM_CHAT_ID). Use the Telegram alerts switch instead.",
+        }, { status: 400 });
+      }
       return Response.json({ ok: true, url: await createTelegramLink(env, hash) });
 
     case "telegram-disconnect":
-      subscriber.telegramChatId = null;
-      await env.DOOMSDAY_STATE.put(subscriberKey, JSON.stringify(subscriber));
+      if (isOwner) {
+        subscriber.telegramAlerts = false;
+      } else {
+        subscriber.telegramChatId = null;
+      }
+      await saveManaged(env, hash, subscriber);
       return Response.json({
         ok: true,
-        message: "Telegram is disconnected.",
+        message: isOwner ? "Owner Telegram alerts are turned off." : "Telegram is disconnected.",
         subscriber: managedView(subscriber),
       });
 
     case "unsubscribe":
+      if (isOwner) {
+        // The owner cannot be deleted; switch every alert off instead.
+        subscriber.emailAlerts = false;
+        subscriber.telegramAlerts = false;
+        await saveManaged(env, hash, subscriber);
+        return Response.json({
+          ok: true,
+          message: "All owner alerts are stopped. Turn them back on here at any time.",
+          subscriber: managedView(subscriber),
+        });
+      }
       await Promise.all([
         env.DOOMSDAY_STATE.delete(subscriberKey),
         env.DOOMSDAY_STATE.delete(`${UNSUBSCRIBE_PREFIX}${payload.token}`),
@@ -920,16 +998,22 @@ async function handleTelegramCommand(env, chatId, command) {
     await sendTelegramTo(env, chatId, TELEGRAM_HELP);
     return;
   }
-  const subscribers = await listSubscribers(env);
-  const subscriber = subscribers.find((item) => item.telegramChatId === chatId);
+  const isOwnerChat = Boolean(env.TELEGRAM_CHAT_ID) && String(env.TELEGRAM_CHAT_ID) === chatId;
+  const subscriber = isOwnerChat
+    ? await ensureOwnerToken(env)
+    : (await listSubscribers(env)).find((item) => item.telegramChatId === chatId);
   if (!subscriber) {
-    const isOwner = env.TELEGRAM_CHAT_ID && String(env.TELEGRAM_CHAT_ID) === chatId;
+    await sendTelegramTo(env, chatId, "This Telegram account is not connected to a subscription.");
+    return;
+  }
+
+  if (command === "stop" && subscriber.owner) {
+    subscriber.telegramAlerts = false;
+    await saveOwnerRecord(env, subscriber);
     await sendTelegramTo(
       env,
       chatId,
-      isOwner
-        ? "This is the owner chat set in Cloudflare (TELEGRAM_CHAT_ID). To stop owner alerts, remove that secret."
-        : "This Telegram account is not connected to a subscription.",
+      "Owner Telegram alerts are stopped. Send /manage for your private link to stop email alerts too, change movies, or turn Telegram back on.",
     );
     return;
   }
@@ -1110,11 +1194,10 @@ async function formatSubscriberAlert(shows, seats, movieById, venueNames, seatLo
   return lines.join("\n");
 }
 
-async function notifySubscribers(env, { newForTelegram, newForEmail, movieById, venueNames }) {
-  const subscribers = await listSubscribers(env);
+function makeSeatLookup() {
   const availabilityCache = new Map();
   let lookups = 0;
-  const seatLookup = async (show, count) => {
+  return async (show, count) => {
     if (!availabilityCache.has(show.id)) {
       if (lookups >= MAX_SEAT_LOOKUPS_PER_RUN) return undefined;
       lookups += 1;
@@ -1129,6 +1212,10 @@ async function notifySubscribers(env, { newForTelegram, newForEmail, movieById, 
     const seats = availabilityCache.get(show.id);
     return seats ? bestSeats(seats, count) : undefined;
   };
+}
+
+async function notifySubscribers(env, { newForTelegram, newForEmail, movieById, venueNames, seatLookup }) {
+  const subscribers = await listSubscribers(env);
   const watching = (prefs, shows) => shows.filter((show) => {
     const slug = movieById.get(show.movieId)?.slug;
     return slug && prefs.movies.includes(slug);
@@ -1223,54 +1310,63 @@ async function checkAvailability(env) {
       return venueNamesPromise;
     };
 
-    // Owner alerts: Avengers: Doomsday to TELEGRAM_CHAT_ID and EMAIL_TO.
+    const seatLookup = makeSeatLookup();
+    const slugOf = (show) => movieById.get(show.movieId)?.slug;
+
+    // The dashboard tracks Avengers: Doomsday.
     const movie = starMovies.find((item) => item.slug === MOVIE_SLUG);
     const available = movie ? eligibleShows(showsByMovie.get(movie.id) || [], movie.id) : [];
     const venueNames = available.length > 0 ? await loadVenueNames() : new Map();
+    if (!movie) console.log("Movie is not listed in the Star Cineplex public catalogue yet.");
+
+    // Owner alerts go to TELEGRAM_CHAT_ID and the relay's EMAIL_TO inbox, for
+    // the owner's chosen movies (Avengers: Doomsday unless changed).
     const state = await readState(env);
     const ownerKnownBefore = new Set(state.telegram);
+    const owner = await getOwnerRecord(env);
+    const ownerPrefs = subscriberPrefs(owner);
+    const ownerShows = allEligible.filter((show) => ownerPrefs.movies.includes(slugOf(show)));
+    const ownerNewTelegram = ownerShows.filter((show) => !state.telegram.includes(show.id));
+    const ownerNewEmail = ownerShows.filter((show) => !state.email.includes(show.id));
+    const listedIds = new Set(shows.map((show) => show?.id));
+    const saveOwnerState = () => saveState(env, {
+      telegram: state.telegram.filter((id) => listedIds.has(id)),
+      email: state.email.filter((id) => listedIds.has(id)),
+    });
 
-    if (movie) {
-      const newForTelegram = available.filter((show) => !state.telegram.includes(show.id));
-      const newForEmail = available.filter((show) => !state.email.includes(show.id));
-      const formatMessage = (newShows) => {
-        const listedShows = newShows.slice(0, 12);
-        return [
-          `${MOVIE_TITLE} tickets are on sale at Star Cineplex.`,
-          "Shows start at or after 12:00 PM Bangladesh time. Sign in, choose seats, and pay on the official site.",
-          "",
-          ...listedShows.map((show) => formatShow(show, venueNames)),
-          ...(newShows.length > listedShows.length
-            ? ["", `${newShows.length - listedShows.length} more new show(s) are on the official schedule.`]
-            : []),
-          "",
-          `Full schedule: ${SCHEDULE_URL}`,
-        ].join("\n");
-      };
-
-      if (newForTelegram.length > 0) {
-        const delivery = await sendTelegram(env, formatMessage(newForTelegram));
-        if (delivery.ownerDelivered) {
-          state.telegram = [...new Set([...state.telegram, ...newForTelegram.map((show) => show.id)])];
-          await saveState(env, state);
-        } else {
-          console.error("Owner Telegram alert failed; the scheduled check will retry it.");
-        }
-        console.log(`Owner Telegram alert attempted for ${newForTelegram.length} new show(s).`);
-      }
-
-      if (newForEmail.length > 0) {
-        await sendEmail(
-          env,
-          "[Doomsday tickets live] Star Cineplex showtimes found",
-          formatMessage(newForEmail),
+    if (ownerNewTelegram.length > 0) {
+      let delivered = true;
+      if (ownerPrefs.telegramAlerts) {
+        const text = await formatSubscriberAlert(
+          ownerNewTelegram, ownerPrefs.seats, movieById, await loadVenueNames(), seatLookup,
         );
-        state.email = [...new Set([...state.email, ...newForEmail.map((show) => show.id)])];
-        await saveState(env, state);
-        console.log(`Owner email alert sent for ${newForEmail.length} new show(s).`);
+        delivered = (await sendTelegram(env, text.slice(0, 4000))).ownerDelivered;
       }
-    } else {
-      console.log("Movie is not listed in the Star Cineplex public catalogue yet.");
+      // While paused, shows still count as seen so resuming does not flood.
+      if (delivered) {
+        state.telegram = [...new Set([...state.telegram, ...ownerNewTelegram.map((show) => show.id)])];
+        await saveOwnerState();
+      } else {
+        console.error("Owner Telegram alert failed; the scheduled check will retry it.");
+      }
+      console.log(`Owner Telegram: ${ownerNewTelegram.length} new show(s)${ownerPrefs.telegramAlerts ? "" : " (paused)"}.`);
+    }
+
+    if (ownerNewEmail.length > 0) {
+      if (ownerPrefs.emailAlerts) {
+        const text = await formatSubscriberAlert(
+          ownerNewEmail, ownerPrefs.seats, movieById, await loadVenueNames(), seatLookup,
+        );
+        let footer = [];
+        if (env.PUBLIC_BASE_URL) {
+          const withToken = await ensureOwnerToken(env);
+          footer = ["", `Change movies or stop these alerts: ${manageUrl(new URL(env.PUBLIC_BASE_URL).origin, withToken.unsubscribeToken)}`];
+        }
+        await sendEmail(env, "[Tickets live] New Star Cineplex showtimes", [text, ...footer].join("\n"));
+      }
+      state.email = [...new Set([...state.email, ...ownerNewEmail.map((show) => show.id)])];
+      await saveOwnerState();
+      console.log(`Owner email: ${ownerNewEmail.length} new show(s)${ownerPrefs.emailAlerts ? "" : " (paused)"}.`);
     }
 
     // Subscriber alerts: every movie any subscriber chose.
@@ -1298,6 +1394,7 @@ async function checkAvailability(env) {
         newForEmail,
         movieById,
         venueNames: subscriberVenues,
+        seatLookup,
       });
       announced.telegram.push(...newForTelegram.map((show) => show.id));
       if (result.emailDelivered) {

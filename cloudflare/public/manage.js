@@ -43,9 +43,14 @@ function renderSubscriber(subscriber) {
   telegramAlerts.checked = subscriber.telegramAlerts;
   seats.value = String(subscriber.seats);
   telegramAlerts.disabled = !subscriber.telegramConnected;
-  telegramState.textContent = subscriber.telegramConnected
-    ? "Telegram is connected."
-    : "Telegram is not connected.";
+  telegramButton.hidden = subscriber.owner;
+  unsubscribeButton.textContent = subscriber.owner ? "Stop all alerts" : "Unsubscribe from everything";
+  unsubscribeButton.disabled = false;
+  telegramState.textContent = subscriber.owner
+    ? "You are the watcher owner. Telegram goes to the owner chat set in Cloudflare."
+    : subscriber.telegramConnected
+      ? "Telegram is connected."
+      : "Telegram is not connected.";
   telegramButton.textContent = subscriber.telegramConnected
     ? "Disconnect Telegram"
     : "Connect Telegram";
@@ -99,10 +104,16 @@ form.addEventListener("submit", async (event) => {
 });
 
 unsubscribeButton.addEventListener("click", async () => {
-  if (!window.confirm("Unsubscribe and delete your alert settings?")) return;
+  const owner = current?.owner;
+  if (!window.confirm(owner ? "Stop all email and Telegram alerts?" : "Unsubscribe and delete your alert settings?")) return;
   unsubscribeButton.disabled = true;
   try {
     const result = await call("unsubscribe");
+    if (owner) {
+      renderSubscriber(result.subscriber);
+      setStatus(result.message, "success");
+      return;
+    }
     form.hidden = true;
     setStatus(result.message, "success");
     history.replaceState(null, "", "/manage");
