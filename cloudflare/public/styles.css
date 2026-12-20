@@ -576,9 +576,33 @@ h2 {
 
 
 .manage-actions {
+  position: sticky;
+  z-index: 5;
+  bottom: 0;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
+  margin-top: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  background: rgba(19, 18, 27, 0.94);
+  backdrop-filter: blur(6px);
+}
+
+.save-status {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.save-status.success {
+  color: var(--good);
+}
+
+.save-status.error {
+  color: var(--error);
 }
 
 .primary-button,

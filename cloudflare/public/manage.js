@@ -9,14 +9,18 @@ const seats = document.querySelector("#seats");
 const movieOptions = document.querySelector("#movie-picker");
 const saveButton = document.querySelector("#save-button");
 const unsubscribeButton = document.querySelector("#unsubscribe-button");
+const saveStatus = document.querySelector("#save-status");
 
 // The token is in the URL fragment so it is never sent to the server in a URL.
 const token = new URLSearchParams(window.location.hash.slice(1)).get("token") || "";
 let current = null;
 
+// Shown at the top and next to the buttons, so it is visible wherever you are.
 function setStatus(message, type = "") {
   statusText.textContent = message;
   statusText.className = `manage-intro${type ? ` ${type}` : ""}`;
+  saveStatus.textContent = form.hidden ? "" : message;
+  saveStatus.className = `save-status${type ? ` ${type}` : ""}`;
 }
 
 async function call(action, extra = {}) {
@@ -78,6 +82,9 @@ telegramButton.addEventListener("click", async () => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   saveButton.disabled = true;
+  saveButton.textContent = "Saving…";
+  setStatus("Saving your changes…");
+  let saved = false;
   try {
     const result = await call("save", {
       movies: picker.selected(),
@@ -96,10 +103,13 @@ form.addEventListener("submit", async (event) => {
           : result.message,
       "success",
     );
+    saved = true;
   } catch (error) {
     setStatus(error.message, "error");
   } finally {
     saveButton.disabled = false;
+    saveButton.textContent = saved ? "Saved ✓" : "Save changes";
+    if (saved) setTimeout(() => { saveButton.textContent = "Save changes"; }, 2500);
   }
 });
 
