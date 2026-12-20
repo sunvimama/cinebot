@@ -614,12 +614,27 @@ async function handleManageLinkRequest(request, env) {
     const subscriber = await getSubscriber(env, hash);
     if (subscriber?.active) {
       await sendManageLinkEmail(env, subscriber, publicUrl.origin);
-      await env.DOOMSDAY_STATE.put(cooldownKey, "1", { expirationTtl: 10 * 60 });
+    } else {
+      // Tell the inbox owner (not the requester) that there is nothing to manage.
+      await sendEmail(
+        env,
+        "No Star Cineplex ticket alerts for this address",
+        [
+          "Someone asked for a link to manage ticket alerts for this email address, but it has no active subscription.",
+          "",
+          `To start alerts, choose your movies and subscribe here: ${publicUrl.origin}/`,
+          "",
+          "If you already receive Avengers: Doomsday alerts as the watcher owner, those come from the owner settings in Cloudflare and Google Apps Script, not from a subscription.",
+          "If you did not ask for this, you can ignore this email.",
+        ].join("\n"),
+        email,
+      );
     }
+    await env.DOOMSDAY_STATE.put(cooldownKey, "1", { expirationTtl: 10 * 60 });
   }
   return Response.json({
     ok: true,
-    message: "If this address is subscribed, we have emailed it a private link to manage or stop alerts.",
+    message: "Check your inbox. If this address is subscribed, the email has a private link to manage or stop alerts. Requests are limited to one every 10 minutes.",
   }, { status: 202 });
 }
 

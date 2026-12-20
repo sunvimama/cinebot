@@ -828,3 +828,42 @@ test("Telegram /stop disconnects the chat and keeps email alerts", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("manage-link request emails an unsubscribed address that it has no alerts", async () => {
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes("turnstile")) return Response.json({ success: true, hostname: "watcher.example" });
+    if (url === "https://script.example/relay") {
+      sent.push(JSON.parse(options.body));
+      return Response.json({ ok: true });
+    }
+    throw new Error(`Unexpected request to ${url}`);
+  };
+  const kv = memoryKV();
+  const env = {
+    DOOMSDAY_STATE: kv,
+    PUBLIC_BASE_URL: "https://watcher.example",
+    TURNSTILE_SITE_KEY: "site",
+    TURNSTILE_SECRET_KEY: "secret",
+    EMAIL_WEBHOOK_URL: "https://script.example/relay",
+    EMAIL_WEBHOOK_SECRET: "relay",
+  };
+  const request = () => worker.fetch(new Request("https://watcher.example/api/manage-link", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "Nobody@Example.com", turnstileToken: "ok" }),
+  }), env);
+
+  try {
+    assert.equal((await request()).status, 202);
+    assert.equal((await request()).status, 202);
+    assert.equal(sent.length, 1, "second request is rate limited");
+    assert.equal(sent[0].to, "nobody@example.com");
+    assert.match(sent[0].text, /no active subscription/);
+    assert.match(sent[0].text, /https:\/\/watcher\.example\//);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

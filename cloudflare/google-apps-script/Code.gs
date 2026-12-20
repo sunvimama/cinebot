@@ -35,12 +35,6 @@ function doPost(event) {
         text: delivery && delivery.text,
       };
     });
-    const ownerEmail = (defaultRecipient || "").trim().toLowerCase();
-    if (ownerEmail) {
-      deliveries = deliveries.filter(function (delivery) {
-        return String(delivery.to || "").trim().toLowerCase() !== ownerEmail;
-      });
-    }
   } else {
     deliveries = [{
       to: payload.to || defaultRecipient,
