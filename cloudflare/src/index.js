@@ -5,7 +5,9 @@ const STAR_CINEPLEX_ORG_ID = "0ab00001-0000-0000-0000-000000000001";
 const MOVIE_SLUG = "avengers-doomsday";
 const MOVIE_TITLE = "Avengers: Doomsday";
 const SCHEDULE_URL = "https://starcineplex.com/showtimes";
+const AVAILABILITY_URL = "https://api.kichole.com/inventory/api/shows";
 const STATE_KEY = "notification-state-v1";
+const SUBSCRIBER_ANNOUNCED_KEY = "subscriber-announced-v1";
 const STATUS_KEY = "latest-run-status-v1";
 const SUBSCRIBER_PREFIX = "subscriber:";
 const EMAIL_VERIFY_PREFIX = "email-verify:";
@@ -14,6 +16,174 @@ const UNSUBSCRIBE_PREFIX = "unsubscribe:";
 const SIGNUP_COOLDOWN_PREFIX = "signup-cooldown:";
 const MAX_SUBSCRIBERS = 50;
 const TOKEN_TTL_SECONDS = 24 * 60 * 60;
+const MAX_WATCHED_MOVIES = 30;
+const MAX_SEATS = 10;
+const DEFAULT_SEATS = 2;
+const MAX_SEAT_LOOKUPS_PER_RUN = 8;
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,119}$/;
+const TOKEN_PATTERN = /^[a-f0-9]{40}$/;
+
+function movieTitle(movie) {
+  if (!movie) return "Unknown movie";
+  if (typeof movie.title === "string") return movie.title;
+  return movie.title?.en || movie.title?.bn || movie.slug || "Unknown movie";
+}
+
+// Star Cineplex movies a person can choose to be alerted about: everything
+// currently marked "now showing" or "coming soon" that is not archived.
+function watchableMovies(movies) {
+  if (!Array.isArray(movies)) return [];
+  return movies
+    .filter((movie) =>
+      movie &&
+      movie.organizerSlug === "star-cineplex" &&
+      typeof movie.id === "string" &&
+      typeof movie.slug === "string" &&
+      SLUG_PATTERN.test(movie.slug) &&
+      !movie.manuallyArchivedAtUtc &&
+      (movie.approvalStatus === undefined || movie.approvalStatus === "Approved") &&
+      (movie.isNowShowing === true || movie.isUpcoming === true)
+    )
+    .map((movie) => ({
+      slug: movie.slug,
+      title: movieTitle(movie),
+      status: movie.isNowShowing === true ? "now-showing" : "coming-soon",
+      releaseDate: typeof movie.localReleaseDate === "string"
+        ? movie.localReleaseDate
+        : typeof movie.releaseDate === "string" ? movie.releaseDate : null,
+    }))
+    .sort((a, b) => a.title.localeCompare(b.title));
+}
+
+async function fetchCatalog() {
+  const movies = await getJson(MOVIES_URL);
+  if (!Array.isArray(movies)) {
+    throw new Error("Star Cineplex returned an unexpected catalogue response");
+  }
+  return movies;
+}
+
+function normalizeSeatCount(value) {
+  const seats = Number(value);
+  return Number.isInteger(seats) && seats >= 1 && seats <= MAX_SEATS
+    ? seats
+    : DEFAULT_SEATS;
+}
+
+// Older subscriber records predate movie choice and alert preferences.
+function subscriberPrefs(subscriber) {
+  return {
+    movies: Array.isArray(subscriber.movies)
+      ? subscriber.movies.filter((slug) => typeof slug === "string")
+      : [MOVIE_SLUG],
+    emailAlerts: subscriber.emailAlerts !== false,
+    telegramAlerts: subscriber.telegramAlerts !== false,
+    seats: normalizeSeatCount(subscriber.seats ?? DEFAULT_SEATS),
+  };
+}
+
+// Returns a validated, de-duplicated list of slugs, or null when invalid.
+function parseMovieSelection(value, allowedSlugs) {
+  if (!Array.isArray(value) || value.length > MAX_WATCHED_MOVIES) return null;
+  const slugs = [...new Set(value)];
+  if (!slugs.every((slug) => typeof slug === "string" && allowedSlugs.has(slug))) {
+    return null;
+  }
+  return slugs;
+}
+
+function seatRowOrder(seats) {
+  const rows = [];
+  for (const seat of seats) {
+    if (!rows.includes(seat.row)) rows.push(seat.row);
+  }
+  return rows;
+}
+
+// Picks `count` available seats closest to the middle of the hall, preferring
+// seats side by side in one row. Falls back to the best individual seats.
+function bestSeats(seats, count) {
+  if (!Array.isArray(seats) || count < 1) return null;
+  const valid = seats.filter((seat) =>
+    seat &&
+    typeof seat.row === "string" &&
+    typeof seat.label === "string" &&
+    Number.isFinite(Number(seat.column))
+  );
+  if (valid.length === 0) return null;
+
+  const rows = seatRowOrder(valid);
+  const columns = valid.map((seat) => Number(seat.column));
+  const minColumn = Math.min(...columns);
+  const maxColumn = Math.max(...columns);
+  const centerColumn = (minColumn + maxColumn) / 2;
+  const columnSpan = Math.max(1, (maxColumn - minColumn) / 2);
+  const middleRow = (rows.length - 1) / 2;
+  const rowSpan = Math.max(1, middleRow);
+
+  const available = valid.filter((seat) =>
+    seat.status === "Available" && !seat.onlineLocked && !seat.onlineHold
+  );
+  if (available.length < count) return null;
+
+  const rowDistance = (row) => Math.abs(rows.indexOf(row) - middleRow) / rowSpan;
+  const columnDistance = (column) => Math.abs(column - centerColumn) / columnSpan;
+
+  let best = null;
+  for (const row of rows) {
+    const rowSeats = available
+      .filter((seat) => seat.row === row)
+      .sort((a, b) => Number(a.column) - Number(b.column));
+    // Split the row into runs of adjacent seats; aisles break a run.
+    const runs = [];
+    for (const seat of rowSeats) {
+      const run = runs.at(-1);
+      const previous = run?.at(-1);
+      const width = Number(previous?.width) || 1;
+      if (previous && Number(seat.column) === Number(previous.column) + width) {
+        run.push(seat);
+      } else {
+        runs.push([seat]);
+      }
+    }
+    for (const run of runs) {
+      for (let start = 0; start + count <= run.length; start += 1) {
+        const block = run.slice(start, start + count);
+        const blockCenter = (Number(block[0].column) + Number(block.at(-1).column)) / 2;
+        const score = rowDistance(row) + columnDistance(blockCenter);
+        if (!best || score < best.score) {
+          best = { score, seats: block, together: true };
+        }
+      }
+    }
+  }
+
+  if (!best) {
+    const scored = available
+      .map((seat) => ({
+        seat,
+        score: rowDistance(seat.row) + columnDistance(Number(seat.column)),
+      }))
+      .sort((a, b) => a.score - b.score)
+      .slice(0, count)
+      .map(({ seat }) => seat);
+    best = { seats: scored, together: false };
+  }
+
+  const categories = [...new Set(best.seats.map((seat) => seat.category).filter(Boolean))];
+  return {
+    labels: best.seats.map((seat) => seat.label),
+    together: best.together,
+    category: categories.join(", "),
+  };
+}
+
+function describeSeats(suggestion, count) {
+  if (!suggestion) return `Suggested seats: fewer than ${count} seats free online.`;
+  const where = suggestion.together ? "together, near the middle" : "best available, not side by side";
+  const category = suggestion.category ? `, ${suggestion.category}` : "";
+  return `Suggested seats (${where}${category}): ${suggestion.labels.join(", ")}`;
+}
 
 function dhakaDateTime(now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -295,22 +465,32 @@ async function handleSignup(request, env) {
     return Response.json({ ok: false, error: "Please complete the anti-spam check." }, { status: 400 });
   }
 
+  let movies = [MOVIE_SLUG];
+  if (payload.movies !== undefined) {
+    const allowed = new Set(watchableMovies(await fetchCatalog()).map(({ slug }) => slug));
+    movies = parseMovieSelection(payload.movies, allowed);
+    if (!movies || movies.length === 0) {
+      return Response.json({ ok: false, error: "Choose at least one movie to watch." }, { status: 400 });
+    }
+  }
+  const seats = normalizeSeatCount(payload.seats ?? DEFAULT_SEATS);
+
   const hash = await emailKey(email);
   const subscriberKey = `${SUBSCRIBER_PREFIX}${hash}`;
-  const existing = await getSubscriber(env, hash);
-  if (existing?.active) {
-    return Response.json({
-      ok: true,
-      message: "If this address can be subscribed, check your inbox for the next steps.",
-    }, { status: 202 });
-  }
+  const genericReply = Response.json({
+    ok: true,
+    message: "If this address can be subscribed, check your inbox for the next steps.",
+  }, { status: 202 });
 
   const cooldownKey = `${SIGNUP_COOLDOWN_PREFIX}${hash}`;
-  if (await env.DOOMSDAY_STATE.get(cooldownKey)) {
-    return Response.json({
-      ok: true,
-      message: "If this address can be subscribed, check your inbox for the next steps.",
-    }, { status: 202 });
+  if (await env.DOOMSDAY_STATE.get(cooldownKey)) return genericReply;
+
+  const existing = await getSubscriber(env, hash);
+  if (existing?.active) {
+    // Already subscribed: email a link to change movies or stop alerts.
+    await sendManageLinkEmail(env, existing, publicUrl.origin);
+    await env.DOOMSDAY_STATE.put(cooldownKey, "1", { expirationTtl: 10 * 60 });
+    return genericReply;
   }
 
   const listing = await env.DOOMSDAY_STATE.list({
@@ -334,6 +514,10 @@ async function handleSignup(request, env) {
       emailVerified: false,
       telegramChatId: null,
       unsubscribeToken: null,
+      movies,
+      seats,
+      emailAlerts: true,
+      telegramAlerts: true,
       createdAt: new Date().toISOString(),
     }),
     { expirationTtl: TOKEN_TTL_SECONDS },
@@ -349,9 +533,9 @@ async function handleSignup(request, env) {
   try {
     await sendEmail(
       env,
-      "Confirm Doomsday ticket alerts",
+      "Confirm Star Cineplex ticket alerts",
       [
-        "Confirm that you want email and Telegram alerts for Star Cineplex Avengers: Doomsday tickets:",
+        "Confirm that you want email and Telegram alerts when Star Cineplex adds showtimes for the movies you chose:",
         "",
         verificationUrl,
         "",
@@ -372,6 +556,184 @@ async function handleSignup(request, env) {
     ok: true,
     message: "Check your email for a confirmation link. It expires in 24 hours.",
   }, { status: 202 });
+}
+
+function manageUrl(origin, token) {
+  return `${origin}/manage#token=${encodeURIComponent(token)}`;
+}
+
+async function sendManageLinkEmail(env, subscriber, origin) {
+  if (!subscriber.unsubscribeToken) return;
+  await sendEmail(
+    env,
+    "Manage your Star Cineplex ticket alerts",
+    [
+      "Use this private link to change the movies you watch, stop email or Telegram alerts, or unsubscribe completely:",
+      "",
+      manageUrl(origin, subscriber.unsubscribeToken),
+      "",
+      "Keep this link to yourself: anyone with it can change your alerts. If you did not ask for it, you can ignore this email.",
+    ].join("\n"),
+    subscriber.email,
+  );
+}
+
+async function handleManageLinkRequest(request, env) {
+  if (request.method !== "POST") {
+    return new Response("Method not allowed", {
+      status: 405,
+      headers: { allow: "POST" },
+    });
+  }
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return Response.json({ ok: false, error: "Invalid request" }, { status: 400 });
+  }
+  const email = typeof payload?.email === "string"
+    ? payload.email.trim().toLowerCase()
+    : "";
+  if (!emailLooksValid(email)) {
+    return Response.json({ ok: false, error: "Enter a valid email address." }, { status: 400 });
+  }
+  const publicUrl = new URL(env.PUBLIC_BASE_URL);
+  const turnstileValid = await validateTurnstile(
+    env,
+    payload.turnstileToken,
+    request.headers.get("cf-connecting-ip"),
+    publicUrl.hostname,
+  );
+  if (!turnstileValid) {
+    return Response.json({ ok: false, error: "Please complete the anti-spam check." }, { status: 400 });
+  }
+
+  const hash = await emailKey(email);
+  const cooldownKey = `${SIGNUP_COOLDOWN_PREFIX}${hash}`;
+  if (!(await env.DOOMSDAY_STATE.get(cooldownKey))) {
+    const subscriber = await getSubscriber(env, hash);
+    if (subscriber?.active) {
+      await sendManageLinkEmail(env, subscriber, publicUrl.origin);
+      await env.DOOMSDAY_STATE.put(cooldownKey, "1", { expirationTtl: 10 * 60 });
+    }
+  }
+  return Response.json({
+    ok: true,
+    message: "If this address is subscribed, we have emailed it a private link to manage or stop alerts.",
+  }, { status: 202 });
+}
+
+async function subscriberForToken(env, token) {
+  if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) return null;
+  const hash = await env.DOOMSDAY_STATE.get(`${UNSUBSCRIBE_PREFIX}${token}`);
+  if (!hash) return null;
+  const subscriber = await getSubscriber(env, hash);
+  return subscriber?.active ? { hash, subscriber } : null;
+}
+
+async function createTelegramLink(env, hash) {
+  const username = await telegramBotUsername(env);
+  const linkToken = makeToken();
+  await env.DOOMSDAY_STATE.put(
+    `${TELEGRAM_LINK_PREFIX}${linkToken}`,
+    hash,
+    { expirationTtl: TOKEN_TTL_SECONDS },
+  );
+  return `https://t.me/${username}?start=${linkToken}`;
+}
+
+function managedView(subscriber) {
+  const prefs = subscriberPrefs(subscriber);
+  return {
+    email: subscriber.email,
+    movies: prefs.movies,
+    seats: prefs.seats,
+    emailAlerts: prefs.emailAlerts,
+    telegramAlerts: prefs.telegramAlerts,
+    telegramConnected: Boolean(subscriber.telegramChatId),
+  };
+}
+
+// The manage page posts every action with the private token in the body so the
+// token stays out of URLs and logs.
+async function handleManage(request, env) {
+  if (request.method !== "POST") {
+    return new Response("Method not allowed", {
+      status: 405,
+      headers: { allow: "POST" },
+    });
+  }
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return Response.json({ ok: false, error: "Invalid request" }, { status: 400 });
+  }
+  const found = await subscriberForToken(env, payload?.token);
+  if (!found) {
+    return Response.json({
+      ok: false,
+      error: "This manage link is invalid or the subscription was removed.",
+    }, { status: 404 });
+  }
+  const { hash, subscriber } = found;
+  const subscriberKey = `${SUBSCRIBER_PREFIX}${hash}`;
+
+  switch (payload.action) {
+    case "get":
+      return Response.json({ ok: true, subscriber: managedView(subscriber) });
+
+    case "save": {
+      const current = subscriberPrefs(subscriber);
+      const allowed = new Set([
+        ...watchableMovies(await fetchCatalog()).map(({ slug }) => slug),
+        ...current.movies,
+      ]);
+      const movies = parseMovieSelection(payload.movies, allowed);
+      if (!movies) {
+        return Response.json({ ok: false, error: "That movie list is not valid." }, { status: 400 });
+      }
+      if (typeof payload.emailAlerts !== "boolean" || typeof payload.telegramAlerts !== "boolean") {
+        return Response.json({ ok: false, error: "Invalid alert settings." }, { status: 400 });
+      }
+      subscriber.movies = movies;
+      subscriber.emailAlerts = payload.emailAlerts;
+      subscriber.telegramAlerts = payload.telegramAlerts;
+      subscriber.seats = normalizeSeatCount(payload.seats);
+      subscriber.updatedAt = new Date().toISOString();
+      await env.DOOMSDAY_STATE.put(subscriberKey, JSON.stringify(subscriber));
+      return Response.json({
+        ok: true,
+        message: "Your alert settings are saved.",
+        subscriber: managedView(subscriber),
+      });
+    }
+
+    case "telegram-link":
+      return Response.json({ ok: true, url: await createTelegramLink(env, hash) });
+
+    case "telegram-disconnect":
+      subscriber.telegramChatId = null;
+      await env.DOOMSDAY_STATE.put(subscriberKey, JSON.stringify(subscriber));
+      return Response.json({
+        ok: true,
+        message: "Telegram is disconnected.",
+        subscriber: managedView(subscriber),
+      });
+
+    case "unsubscribe":
+      await Promise.all([
+        env.DOOMSDAY_STATE.delete(subscriberKey),
+        env.DOOMSDAY_STATE.delete(`${UNSUBSCRIBE_PREFIX}${payload.token}`),
+      ]);
+      return Response.json({
+        ok: true,
+        message: "You are unsubscribed. You will not receive any more alerts.",
+      });
+
+    default:
+      return Response.json({ ok: false, error: "Unknown action" }, { status: 400 });
+  }
 }
 
 async function telegramBotUsername(env) {
@@ -418,8 +780,7 @@ async function handleEmailVerification(request, env) {
     );
   }
 
-  const username = await telegramBotUsername(env);
-  const linkToken = makeToken();
+  const telegramUrl = await createTelegramLink(env, hash);
   const unsubscribeToken = subscriber.unsubscribeToken || makeToken();
   subscriber.active = true;
   subscriber.emailVerified = true;
@@ -430,19 +791,14 @@ async function handleEmailVerification(request, env) {
     JSON.stringify(subscriber),
   );
   await env.DOOMSDAY_STATE.put(
-    `${TELEGRAM_LINK_PREFIX}${linkToken}`,
-    hash,
-    { expirationTtl: TOKEN_TTL_SECONDS },
-  );
-  await env.DOOMSDAY_STATE.put(
     `${UNSUBSCRIBE_PREFIX}${unsubscribeToken}`,
     hash,
   );
   await env.DOOMSDAY_STATE.delete(verificationKey);
 
-  const telegramUrl = `https://t.me/${username}?start=${linkToken}`;
+  const origin = new URL(env.PUBLIC_BASE_URL).origin;
   return htmlResponse(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Email confirmed</title><body style="font:16px sans-serif;max-width:620px;margin:12vh auto;padding:24px;line-height:1.6"><h1>Email confirmed</h1><p>Your email is subscribed. To receive private Telegram alerts too, open the bot and press <strong>Start</strong>.</p><p><a href="${telegramUrl}">Connect Telegram</a></p><p>If you skip Telegram, email alerts will still work.</p></body></html>`,
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="referrer" content="no-referrer"><title>Email confirmed</title><body style="font:16px sans-serif;max-width:620px;margin:12vh auto;padding:24px;line-height:1.6"><h1>Email confirmed</h1><p>Your email is subscribed. To receive private Telegram alerts too, open the bot and press <strong>Start</strong>.</p><p><a href="${telegramUrl}">Connect Telegram</a></p><p>If you skip Telegram, email alerts will still work.</p><p><a href="${manageUrl(origin, unsubscribeToken)}">Manage your movies or stop alerts</a>. Every alert email has this link too.</p></body></html>`,
   );
 }
 
@@ -472,13 +828,14 @@ async function handleTelegramWebhook(request, env) {
 
   const text = typeof message.text === "string" ? message.text.trim() : "";
   const start = text.match(/^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]+))?$/);
+  const command = text.match(/^\/(stop|manage|movies|help)(?:@\w+)?$/i)?.[1]?.toLowerCase();
   const chatId = String(message.chat.id);
+  if (command) {
+    await handleTelegramCommand(env, chatId, command);
+    return Response.json({ ok: true });
+  }
   if (!start?.[1]) {
-    await sendTelegramTo(
-      env,
-      chatId,
-      "To subscribe, enter your email on the Doomsday Watch dashboard, confirm it, then use its Connect Telegram link.",
-    );
+    await sendTelegramTo(env, chatId, TELEGRAM_HELP);
     return Response.json({ ok: true });
   }
 
@@ -508,9 +865,78 @@ async function handleTelegramWebhook(request, env) {
   await sendTelegramTo(
     env,
     chatId,
-    "Telegram is connected. You’ll receive a message here when qualifying Doomsday tickets appear.",
+    "Telegram is connected. You’ll get a message here when Star Cineplex adds showtimes for your movies. Send /stop at any time to stop Telegram messages.",
   );
   return Response.json({ ok: true });
+}
+
+const TELEGRAM_HELP = [
+  "To subscribe, enter your email on the Doomsday Watch dashboard, confirm it, then use its Connect Telegram link.",
+  "",
+  "Commands for connected subscribers:",
+  "/movies – list the movies you are watching",
+  "/manage – get your private link to change movies or stop alerts",
+  "/stop – stop Telegram messages (email alerts are not changed)",
+].join("\n");
+
+async function handleTelegramCommand(env, chatId, command) {
+  if (command === "help") {
+    await sendTelegramTo(env, chatId, TELEGRAM_HELP);
+    return;
+  }
+  const subscribers = await listSubscribers(env);
+  const subscriber = subscribers.find((item) => item.telegramChatId === chatId);
+  if (!subscriber) {
+    const isOwner = env.TELEGRAM_CHAT_ID && String(env.TELEGRAM_CHAT_ID) === chatId;
+    await sendTelegramTo(
+      env,
+      chatId,
+      isOwner
+        ? "This is the owner chat set in Cloudflare (TELEGRAM_CHAT_ID). To stop owner alerts, remove that secret."
+        : "This Telegram account is not connected to a subscription.",
+    );
+    return;
+  }
+  const hash = await emailKey(subscriber.email);
+  const subscriberKey = `${SUBSCRIBER_PREFIX}${hash}`;
+
+  if (command === "stop") {
+    subscriber.telegramChatId = null;
+    await env.DOOMSDAY_STATE.put(subscriberKey, JSON.stringify(subscriber));
+    const emailOn = subscriberPrefs(subscriber).emailAlerts;
+    await sendTelegramTo(
+      env,
+      chatId,
+      `Telegram alerts are stopped and this chat is disconnected. ${emailOn
+        ? "Email alerts are still on; use the manage link in any alert email to stop them or unsubscribe."
+        : "Email alerts were already off."}`,
+    );
+    return;
+  }
+  if (command === "manage") {
+    const origin = new URL(env.PUBLIC_BASE_URL).origin;
+    await sendTelegramTo(
+      env,
+      chatId,
+      `Your private link to change movies, stop alerts, or unsubscribe (do not share it):\n${manageUrl(origin, subscriber.unsubscribeToken)}`,
+    );
+    return;
+  }
+  // movies
+  const prefs = subscriberPrefs(subscriber);
+  let titles = new Map();
+  try {
+    titles = new Map((await fetchCatalog()).map((movie) => [movie.slug, movieTitle(movie)]));
+  } catch {
+    // Fall back to slugs if the catalogue is unreachable.
+  }
+  await sendTelegramTo(
+    env,
+    chatId,
+    prefs.movies.length > 0
+      ? `You are watching:\n${prefs.movies.map((slug) => `• ${titles.get(slug) || slug}`).join("\n")}\n\nUse /manage to change this.`
+      : "You are not watching any movies. Use /manage to choose some.",
+  );
 }
 
 async function handleUnsubscribe(request, env) {
@@ -598,6 +1024,127 @@ async function saveRunStatus(env, status) {
   );
 }
 
+async function readAnnounced(env) {
+  const value = await env.DOOMSDAY_STATE.get(SUBSCRIBER_ANNOUNCED_KEY);
+  if (!value) return null;
+  const announced = JSON.parse(value);
+  if (
+    !announced ||
+    !Array.isArray(announced.email) ||
+    !Array.isArray(announced.telegram)
+  ) {
+    throw new Error("Subscriber announcement state in KV is invalid; refusing to overwrite it");
+  }
+  return announced;
+}
+
+async function fetchSeatAvailability(showId) {
+  const data = await getJson(`${AVAILABILITY_URL}/${encodeURIComponent(showId)}/availability`);
+  return Array.isArray(data?.seats) ? data.seats : null;
+}
+
+// Builds one subscriber's alert: new shows grouped by movie, with suggested
+// seats for the first few shows of each movie.
+async function formatSubscriberAlert(shows, seats, movieById, venueNames, seatLookup) {
+  const byMovie = new Map();
+  for (const show of shows) {
+    if (!byMovie.has(show.movieId)) byMovie.set(show.movieId, []);
+    byMovie.get(show.movieId).push(show);
+  }
+  const lines = ["New Star Cineplex showtimes for movies you are watching:"];
+  for (const [movieId, movieShows] of byMovie) {
+    lines.push("", `🎬 ${movieTitle(movieById.get(movieId))}`);
+    const listed = movieShows.slice(0, 6);
+    for (const [index, show] of listed.entries()) {
+      lines.push(formatShow(show, venueNames));
+      if (index < 3) {
+        const suggestion = await seatLookup(show, seats);
+        if (suggestion !== undefined) lines.push(describeSeats(suggestion, seats));
+      }
+    }
+    if (movieShows.length > listed.length) {
+      lines.push(`…and ${movieShows.length - listed.length} more new show(s) for this movie.`);
+    }
+  }
+  lines.push(
+    "",
+    "Suggested seats are not reserved. Open the seat page, sign in, pick them (or the next best), and pay on Star Cineplex.",
+    `Full schedule: ${SCHEDULE_URL}`,
+  );
+  return lines.join("\n");
+}
+
+async function notifySubscribers(env, { newForTelegram, newForEmail, movieById, venueNames }) {
+  const subscribers = await listSubscribers(env);
+  const availabilityCache = new Map();
+  let lookups = 0;
+  const seatLookup = async (show, count) => {
+    if (!availabilityCache.has(show.id)) {
+      if (lookups >= MAX_SEAT_LOOKUPS_PER_RUN) return undefined;
+      lookups += 1;
+      availabilityCache.set(
+        show.id,
+        await fetchSeatAvailability(show.id).catch((error) => {
+          console.error(`Seat availability lookup failed for ${show.id}:`, error.message);
+          return null;
+        }),
+      );
+    }
+    const seats = availabilityCache.get(show.id);
+    return seats ? bestSeats(seats, count) : undefined;
+  };
+  const watching = (prefs, shows) => shows.filter((show) => {
+    const slug = movieById.get(show.movieId)?.slug;
+    return slug && prefs.movies.includes(slug);
+  });
+
+  let telegramFailures = 0;
+  for (const subscriber of subscribers) {
+    const prefs = subscriberPrefs(subscriber);
+    if (!subscriber.telegramChatId || !prefs.telegramAlerts) continue;
+    const matches = watching(prefs, newForTelegram);
+    if (matches.length === 0) continue;
+    const text = await formatSubscriberAlert(matches, prefs.seats, movieById, venueNames, seatLookup);
+    try {
+      await sendTelegramTo(env, subscriber.telegramChatId, text.slice(0, 4000));
+    } catch (error) {
+      telegramFailures += 1;
+      console.error("Subscriber Telegram delivery failed:", error.message);
+    }
+  }
+
+  const deliveries = [];
+  for (const subscriber of subscribers) {
+    const prefs = subscriberPrefs(subscriber);
+    if (!subscriber.emailVerified || !subscriber.unsubscribeToken || !prefs.emailAlerts) continue;
+    const matches = watching(prefs, newForEmail);
+    if (matches.length === 0) continue;
+    const text = await formatSubscriberAlert(matches, prefs.seats, movieById, venueNames, seatLookup);
+    const origin = new URL(env.PUBLIC_BASE_URL).origin;
+    deliveries.push({
+      to: subscriber.email,
+      text: [
+        text,
+        "",
+        `Change movies, stop email or Telegram alerts: ${manageUrl(origin, subscriber.unsubscribeToken)}`,
+        `Unsubscribe from everything: ${origin}/api/unsubscribe?token=${encodeURIComponent(subscriber.unsubscribeToken)}`,
+      ].join("\n"),
+    });
+  }
+
+  let emailDelivered = true;
+  if (deliveries.length > 0) {
+    try {
+      await sendEmail(env, "[Tickets live] New Star Cineplex showtimes", "", deliveries);
+    } catch (error) {
+      // Leave these shows pending for email so the next check retries them.
+      emailDelivered = false;
+      console.error("Subscriber email delivery failed:", error.message);
+    }
+  }
+  return { telegramFailures, emailDelivered, emailCount: deliveries.length };
+}
+
 async function checkAvailability(env) {
   try {
     const [movies, shows] = await Promise.all([
@@ -608,113 +1155,136 @@ async function checkAvailability(env) {
       throw new Error("Star Cineplex returned an unexpected catalogue or show response");
     }
 
-    const movie = movies.find(
-      (item) =>
-        item.slug === MOVIE_SLUG &&
-        item.organizerSlug === "star-cineplex" &&
-        typeof item.id === "string",
+    const starMovies = movies.filter((item) =>
+      item &&
+      item.organizerSlug === "star-cineplex" &&
+      typeof item.id === "string" &&
+      typeof item.slug === "string"
     );
-    if (!movie) {
-      console.log("Movie is not listed in the Star Cineplex public catalogue yet.");
-      const status = {
-        outcome: "ok",
-        checkedAt: new Date().toISOString(),
-        movieListed: false,
-        availableCount: 0,
-        shows: [],
-        message: "Movie is not in the public catalogue yet.",
-      };
-      await saveRunStatus(env, status);
-      return status;
+    const movieById = new Map(starMovies.map((item) => [item.id, item]));
+    const showsByMovie = new Map();
+    for (const show of shows) {
+      if (!movieById.has(show?.movieId)) continue;
+      if (!showsByMovie.has(show.movieId)) showsByMovie.set(show.movieId, []);
+      showsByMovie.get(show.movieId).push(show);
     }
+    const allEligible = [...showsByMovie]
+      .flatMap(([movieId, movieShows]) => eligibleShows(movieShows, movieId));
 
-    const available = eligibleShows(shows, movie.id);
-    const venues = available.length > 0 ? await getJson(VENUES_URL) : [];
-    if (!Array.isArray(venues)) {
-      throw new Error("Star Cineplex returned an unexpected venue response");
-    }
-    const venueNames = new Map(
-      venues
-        .filter((venue) => venue.ownerOrgId === STAR_CINEPLEX_ORG_ID)
-        .map((venue) => [venue.id, venue.name?.en])
-        .filter(([, name]) => typeof name === "string"),
-    );
-
-    const state = await readState(env);
-    const newForTelegram = available.filter((show) => !state.telegram.includes(show.id));
-    const newForEmail = available.filter((show) => !state.email.includes(show.id));
-    const subscribers = newForTelegram.length > 0 || newForEmail.length > 0
-      ? await listSubscribers(env)
-      : [];
-    const formatMessage = (newShows) => {
-      const listedShows = newShows.slice(0, 12);
-      return [
-        `${MOVIE_TITLE} tickets are on sale at Star Cineplex.`,
-        "Shows start at or after 12:00 PM Bangladesh time. Sign in, choose seats, and pay on the official site.",
-        "",
-        ...listedShows.map((show) => formatShow(show, venueNames)),
-        ...(newShows.length > listedShows.length
-          ? ["", `${newShows.length - listedShows.length} more new show(s) are on the official schedule.`]
-          : []),
-        "",
-        `Full schedule: ${SCHEDULE_URL}`,
-      ].join("\n");
+    let venueNamesPromise;
+    const loadVenueNames = () => {
+      venueNamesPromise ??= getJson(VENUES_URL).then((venues) => {
+        if (!Array.isArray(venues)) {
+          throw new Error("Star Cineplex returned an unexpected venue response");
+        }
+        return new Map(
+          venues
+            .filter((venue) => venue.ownerOrgId === STAR_CINEPLEX_ORG_ID)
+            .map((venue) => [venue.id, venue.name?.en])
+            .filter(([, name]) => typeof name === "string"),
+        );
+      });
+      return venueNamesPromise;
     };
 
-    if (newForTelegram.length > 0) {
-      const subscriberChatIds = subscribers
-        .map((subscriber) => subscriber.telegramChatId)
-        .filter((chatId) => chatId !== null);
-      const delivery = await sendTelegram(
-        env,
-        formatMessage(newForTelegram),
-        subscriberChatIds,
-      );
-      if (delivery.ownerDelivered) {
-        state.telegram = [...new Set([...state.telegram, ...newForTelegram.map((show) => show.id)])];
-        await saveState(env, state);
-      } else {
-        console.error("Owner Telegram alert failed; the scheduled check will retry it.");
-      }
-      console.log(
-        `Telegram alert attempted for ${newForTelegram.length} new show(s); ${delivery.failed} recipient delivery failure(s).`,
-      );
-    }
+    // Owner alerts: Avengers: Doomsday to TELEGRAM_CHAT_ID and EMAIL_TO.
+    const movie = starMovies.find((item) => item.slug === MOVIE_SLUG);
+    const available = movie ? eligibleShows(showsByMovie.get(movie.id) || [], movie.id) : [];
+    const venueNames = available.length > 0 ? await loadVenueNames() : new Map();
+    const state = await readState(env);
+    const ownerKnownBefore = new Set(state.telegram);
 
-    if (newForEmail.length > 0) {
-      const subject = "[Doomsday tickets live] Star Cineplex showtimes found";
-      const message = formatMessage(newForEmail);
-      await sendEmail(env, subject, message);
-      const emailSubscribers = subscribers.filter(
-        (subscriber) => subscriber.emailVerified && subscriber.unsubscribeToken,
-      );
-      if (emailSubscribers.length > 0) {
-        if (!env.PUBLIC_BASE_URL) {
-          throw new Error("Missing PUBLIC_BASE_URL variable for subscriber email links");
+    if (movie) {
+      const newForTelegram = available.filter((show) => !state.telegram.includes(show.id));
+      const newForEmail = available.filter((show) => !state.email.includes(show.id));
+      const formatMessage = (newShows) => {
+        const listedShows = newShows.slice(0, 12);
+        return [
+          `${MOVIE_TITLE} tickets are on sale at Star Cineplex.`,
+          "Shows start at or after 12:00 PM Bangladesh time. Sign in, choose seats, and pay on the official site.",
+          "",
+          ...listedShows.map((show) => formatShow(show, venueNames)),
+          ...(newShows.length > listedShows.length
+            ? ["", `${newShows.length - listedShows.length} more new show(s) are on the official schedule.`]
+            : []),
+          "",
+          `Full schedule: ${SCHEDULE_URL}`,
+        ].join("\n");
+      };
+
+      if (newForTelegram.length > 0) {
+        const delivery = await sendTelegram(env, formatMessage(newForTelegram));
+        if (delivery.ownerDelivered) {
+          state.telegram = [...new Set([...state.telegram, ...newForTelegram.map((show) => show.id)])];
+          await saveState(env, state);
+        } else {
+          console.error("Owner Telegram alert failed; the scheduled check will retry it.");
         }
+        console.log(`Owner Telegram alert attempted for ${newForTelegram.length} new show(s).`);
+      }
+
+      if (newForEmail.length > 0) {
         await sendEmail(
           env,
-          subject,
-          "",
-          emailSubscribers.map((subscriber) => ({
-            to: subscriber.email,
-            text: [
-              message,
-              "",
-              `Unsubscribe: ${env.PUBLIC_BASE_URL}/api/unsubscribe?token=${encodeURIComponent(subscriber.unsubscribeToken)}`,
-            ].join("\n"),
-          })),
+          "[Doomsday tickets live] Star Cineplex showtimes found",
+          formatMessage(newForEmail),
         );
+        state.email = [...new Set([...state.email, ...newForEmail.map((show) => show.id)])];
+        await saveState(env, state);
+        console.log(`Owner email alert sent for ${newForEmail.length} new show(s).`);
       }
-      state.email = [...new Set([...state.email, ...newForEmail.map((show) => show.id)])];
-      await saveState(env, state);
-      console.log(`Email alert sent for ${newForEmail.length} new show(s).`);
+    } else {
+      console.log("Movie is not listed in the Star Cineplex public catalogue yet.");
+    }
+
+    // Subscriber alerts: every movie any subscriber chose.
+    let announced = await readAnnounced(env);
+    let announcedChanged = false;
+    if (!announced) {
+      // First run after this feature shipped: treat shows already on sale as
+      // known, except Doomsday shows the owner has not been alerted about yet,
+      // so existing subscribers are not flooded with old showtimes.
+      const ownerKnown = ownerKnownBefore;
+      const seed = allEligible
+        .filter((show) => !movie || show.movieId !== movie.id || ownerKnown.has(show.id))
+        .map((show) => show.id);
+      announced = { telegram: seed, email: [...seed] };
+      announcedChanged = true;
+    }
+    const knownTelegram = new Set(announced.telegram);
+    const knownEmail = new Set(announced.email);
+    const newForTelegram = allEligible.filter((show) => !knownTelegram.has(show.id));
+    const newForEmail = allEligible.filter((show) => !knownEmail.has(show.id));
+    if (newForTelegram.length > 0 || newForEmail.length > 0) {
+      const subscriberVenues = await loadVenueNames();
+      const result = await notifySubscribers(env, {
+        newForTelegram,
+        newForEmail,
+        movieById,
+        venueNames: subscriberVenues,
+      });
+      announced.telegram.push(...newForTelegram.map((show) => show.id));
+      if (result.emailDelivered) {
+        announced.email.push(...newForEmail.map((show) => show.id));
+      }
+      announcedChanged = true;
+      console.log(
+        `Subscriber alerts: ${newForTelegram.length} new show(s) for Telegram (${result.telegramFailures} failure(s)), ${result.emailCount} email(s)${result.emailDelivered ? "" : " failed and will retry"}.`,
+      );
+    }
+    if (announcedChanged) {
+      // Forget shows no longer listed so this record does not grow forever.
+      const listed = new Set(shows.map((show) => show?.id));
+      await env.DOOMSDAY_STATE.put(SUBSCRIBER_ANNOUNCED_KEY, JSON.stringify({
+        telegram: [...new Set(announced.telegram)].filter((id) => listed.has(id)),
+        email: [...new Set(announced.email)].filter((id) => listed.has(id)),
+      }));
     }
 
     const status = {
       outcome: "ok",
       checkedAt: new Date().toISOString(),
-      movieListed: true,
+      movieListed: Boolean(movie),
       availableCount: available.length,
       shows: available.slice(0, 12).map((show) => ({
         date: show.date,
@@ -723,9 +1293,11 @@ async function checkAvailability(env) {
         onlineSeats: Number(show.onlineSeats),
         bookingUrl: `https://starcineplex.com/shows/${encodeURIComponent(show.id)}/seats`,
       })),
-      message: available.length > 0
-        ? "Qualifying tickets are on sale."
-        : "Still watching; no qualifying tickets found on the latest check.",
+      message: !movie
+        ? "Movie is not in the public catalogue yet."
+        : available.length > 0
+          ? "Qualifying tickets are on sale."
+          : "Still watching; no qualifying tickets found on the latest check.",
     };
     await saveRunStatus(env, status);
     return status;
@@ -782,6 +1354,42 @@ export default {
       }, {
         headers: { "cache-control": "no-store" },
       });
+    }
+    if (url.pathname === "/api/movies") {
+      if (request.method !== "GET") {
+        return new Response("Method not allowed", {
+          status: 405,
+          headers: { allow: "GET" },
+        });
+      }
+      try {
+        const movies = watchableMovies(await fetchCatalog());
+        return Response.json({
+          nowShowing: movies.filter(({ status }) => status === "now-showing"),
+          comingSoon: movies.filter(({ status }) => status === "coming-soon"),
+        }, {
+          headers: { "cache-control": "public, max-age=300" },
+        });
+      } catch (error) {
+        console.error("Movie list failed:", error.message);
+        return Response.json({ ok: false, error: "Could not load the movie list." }, { status: 502 });
+      }
+    }
+    if (url.pathname === "/api/manage") {
+      try {
+        return await handleManage(request, env);
+      } catch (error) {
+        console.error("Manage request failed:", error.message);
+        return Response.json({ ok: false, error: "Could not update your alerts. Please try again." }, { status: 502 });
+      }
+    }
+    if (url.pathname === "/api/manage-link") {
+      try {
+        return await handleManageLinkRequest(request, env);
+      } catch (error) {
+        console.error("Manage link request failed:", error.message);
+        return Response.json({ ok: false, error: "Could not send the link. Please try again later." }, { status: 502 });
+      }
     }
     if (url.pathname === "/api/subscribe") {
       try {
@@ -884,7 +1492,9 @@ export default {
 };
 
 export {
+  bestSeats,
   checkAvailability,
+  watchableMovies,
   dhakaDateTime,
   eligibleShows,
   formatShow,

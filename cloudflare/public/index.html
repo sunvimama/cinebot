@@ -104,9 +104,25 @@
           <div class="signup-copy">
             <p class="eyebrow">GET YOUR OWN ALERTS</p>
             <h2 id="signup-heading">Share the ticket watch</h2>
-            <p>Subscribe with your email. Confirm it, then optionally connect Telegram for private messages from the bot.</p>
+            <p>Pick any Star Cineplex movie that is now showing or coming soon. When new showtimes appear you get the seat-page link and the best free seats near the middle of the hall.</p>
           </div>
           <form id="signup-form" class="signup-form">
+            <fieldset class="movie-picker">
+              <legend>Movies to watch</legend>
+              <div id="movie-options" class="movie-options">
+                <p class="signup-note">Loading the Star Cineplex movie list…</p>
+              </div>
+            </fieldset>
+            <label for="signup-seats">How many seats do you usually need?</label>
+            <!-- Used to suggest that many seats side by side in each alert. -->
+            <select id="signup-seats" name="seats">
+              <option value="1">1</option>
+              <option value="2" selected>2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+            </select>
             <label for="signup-email">Email address</label>
             <input
               id="signup-email"
@@ -122,7 +138,30 @@
             <p id="signup-result" class="signup-result" role="status" aria-live="polite">
               Loading secure signup…
             </p>
-            <p class="signup-note">We send only ticket alerts. You can unsubscribe from any email.</p>
+            <p class="signup-note">We send only ticket alerts. Every email has a link to change movies or stop alerts.</p>
+          </form>
+        </section>
+
+        <section class="signup-panel" aria-labelledby="manage-heading">
+          <div class="signup-copy">
+            <p class="eyebrow">ALREADY SUBSCRIBED?</p>
+            <h2 id="manage-heading">Stop or change your alerts</h2>
+            <p>Enter your email and we will send a private link where you can change your movies, stop email or Telegram messages, or unsubscribe. In Telegram you can also send /stop to the bot.</p>
+          </div>
+          <form id="manage-form" class="signup-form">
+            <label for="manage-email">Email address</label>
+            <input
+              id="manage-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              maxlength="254"
+              required
+              placeholder="you@example.com"
+            >
+            <div id="manage-turnstile"></div>
+            <button id="manage-button" type="submit" disabled>Email me a manage link</button>
+            <p id="manage-result" class="signup-result" role="status" aria-live="polite"></p>
           </form>
         </section>
 
@@ -163,7 +202,7 @@
           <article>
             <span class="step-number">03</span>
             <h3>You take the seats</h3>
-            <p>Sign in, choose seats, and pay directly on Star Cineplex. No automated checkout.</p>
+            <p>Each alert suggests the best free seats, middle first. Sign in, pick them, and pay on Star Cineplex. Seats are not held for you.</p>
           </article>
         </section>
       </main>

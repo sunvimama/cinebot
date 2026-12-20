@@ -14,8 +14,68 @@ const signupEmail = document.querySelector("#signup-email");
 const signupButton = document.querySelector("#signup-button");
 const signupResult = document.querySelector("#signup-result");
 const turnstileContainer = document.querySelector("#turnstile-widget");
+const movieOptions = document.querySelector("#movie-options");
+const signupSeats = document.querySelector("#signup-seats");
+const manageForm = document.querySelector("#manage-form");
+const manageEmail = document.querySelector("#manage-email");
+const manageButton = document.querySelector("#manage-button");
+const manageResult = document.querySelector("#manage-result");
+const manageTurnstile = document.querySelector("#manage-turnstile");
 let turnstileWidgetId;
 let turnstileToken = "";
+let manageWidgetId;
+let manageToken = "";
+
+function setManageMessage(message, type = "") {
+  manageResult.textContent = message;
+  manageResult.className = `signup-result${type ? ` ${type}` : ""}`;
+}
+
+function movieGroup(title, movies) {
+  const group = document.createElement("div");
+  group.className = "movie-group";
+  const heading = document.createElement("p");
+  heading.className = "movie-group-title";
+  heading.textContent = title;
+  group.append(heading);
+  for (const movie of movies) {
+    const label = document.createElement("label");
+    label.className = "movie-option";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.name = "movies";
+    box.value = movie.slug;
+    box.checked = movie.slug === "avengers-doomsday";
+    const name = document.createElement("span");
+    name.textContent = movie.title;
+    label.append(box, name);
+    if (movie.status === "coming-soon" && movie.releaseDate) {
+      const date = document.createElement("small");
+      date.textContent = movie.releaseDate;
+      label.append(date);
+    }
+    group.append(label);
+  }
+  return group;
+}
+
+async function loadMovies() {
+  try {
+    const response = await fetch("/api/movies");
+    if (!response.ok) throw new Error();
+    const { nowShowing = [], comingSoon = [] } = await response.json();
+    movieOptions.replaceChildren(
+      ...(nowShowing.length ? [movieGroup("Now showing", nowShowing)] : []),
+      ...(comingSoon.length ? [movieGroup("Coming soon", comingSoon)] : []),
+    );
+  } catch {
+    movieOptions.textContent = "Could not load the movie list. Refresh to try again.";
+  }
+}
+
+function selectedMovies() {
+  return [...movieOptions.querySelectorAll("input[name=movies]:checked")].map((box) => box.value);
+}
 
 function setSignupMessage(message, type = "") {
   signupResult.textContent = message;
@@ -61,7 +121,21 @@ async function setupSignup() {
         setSignupMessage("Anti-spam check failed to load. Refresh and try again.", "error");
       },
     });
+    manageWidgetId = window.turnstile.render(manageTurnstile, {
+      sitekey: config.siteKey,
+      callback: (token) => {
+        manageToken = token;
+      },
+      "expired-callback": () => {
+        manageToken = "";
+      },
+      "error-callback": () => {
+        manageToken = "";
+        setManageMessage("Anti-spam check failed to load. Refresh and try again.", "error");
+      },
+    });
     signupButton.disabled = false;
+    manageButton.disabled = false;
     setSignupMessage("Confirm your email to activate alerts.");
   } catch (error) {
     setSignupMessage(error.message || "Signup is temporarily unavailable.", "error");
@@ -217,6 +291,11 @@ signupForm.addEventListener("submit", async (event) => {
     setSignupMessage("Complete the anti-spam check first.", "error");
     return;
   }
+  const movies = selectedMovies();
+  if (movies.length === 0) {
+    setSignupMessage("Choose at least one movie to watch.", "error");
+    return;
+  }
 
   signupButton.disabled = true;
   signupButton.textContent = "Submitting…";
@@ -227,6 +306,8 @@ signupForm.addEventListener("submit", async (event) => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         email: signupEmail.value,
+        movies,
+        seats: Number(signupSeats.value),
         turnstileToken,
       }),
     });
@@ -246,6 +327,34 @@ signupForm.addEventListener("submit", async (event) => {
   }
 });
 
+manageForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!manageToken) {
+    setManageMessage("Complete the anti-spam check first.", "error");
+    return;
+  }
+  manageButton.disabled = true;
+  setManageMessage("Sending…");
+  try {
+    const response = await fetch("/api/manage-link", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: manageEmail.value, turnstileToken: manageToken }),
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error || "Could not send the link.");
+    manageEmail.value = "";
+    setManageMessage(result.message, "success");
+  } catch (error) {
+    setManageMessage(error.message || "Could not send the link.", "error");
+  } finally {
+    manageToken = "";
+    if (manageWidgetId !== undefined) window.turnstile.reset(manageWidgetId);
+    manageButton.disabled = manageWidgetId === undefined;
+  }
+});
+
+loadMovies();
 setupSignup();
 updateDashboard();
 window.setInterval(updateDashboard, 30_000);

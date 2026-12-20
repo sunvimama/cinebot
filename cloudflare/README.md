@@ -4,7 +4,16 @@ This Worker includes a status dashboard and public email signup. It checks Star 
 
 Each person can subscribe with their own email, verify it, and optionally connect their private Telegram chat by opening the bot and pressing **Start**. The Worker does not collect phone numbers. Subscriber records are limited to 50, including unconfirmed signups.
 
-It does not sign in, solve human checks, reserve seats, select seats, or pay. The alerts link to Star Cineplex's official seat page. For example, if the API updates at 10:10:10 AM just after a scheduled check, the next check should detect it around 10:11 AM. A one-minute schedule means detection may take up to about one minute **after the public API reflects a sale**, plus any delay in Star Cineplex publishing it and notification delivery. It cannot guarantee a same-second alert.
+## Subscriber features
+
+- **Choose movies.** The signup form lists every Star Cineplex movie that is currently *now showing* or *coming soon* (from the public catalogue, refreshed every 5 minutes). Subscribers are alerted when new showtimes appear for any movie they ticked. Subscribers who signed up before this feature keep watching Avengers: Doomsday only.
+- **Seat suggestions.** Each subscriber alert suggests the best free seats for the first three new shows of each movie. The Worker reads Star Cineplex's public seat availability and looks for the number of seats the subscriber asked for side by side, nearest the middle row and the centre of the hall. If no such block is left, it suggests the best individual seats. Suggestions are **not reserved**.
+- **Stop or change alerts.** Every alert email has a private manage link (`/manage#token=…`). On that page a subscriber can untick movies to cancel alerts for them, turn email or Telegram messages off without losing their settings, change the seat count, connect or disconnect Telegram, or unsubscribe completely. The home page also has a **Stop or change your alerts** form, which emails that link. The old one-click unsubscribe link still works.
+- **Telegram commands.** `/stop` disconnects that chat and stops Telegram messages; email is unchanged. `/manage` sends the private manage link, `/movies` lists watched movies, and `/help` explains these commands.
+
+Subscriber alerts only include showtimes that first appear after the subscriber started watching a movie. Shows already on sale are not re-sent. Now-showing movies get new showtimes almost every day, so expect alerts soon after choosing one. The owner alerts (`TELEGRAM_CHAT_ID` and `EMAIL_TO`) still cover Avengers: Doomsday only. The noon filter still applies to every movie: only shows starting at or after 12:00 PM Bangladesh time are announced.
+
+The Worker does not sign in, reserve seats, or pay. Star Cineplex protects sign-in, seat locking, and the waiting room with Cloudflare Turnstile human checks and a per-browser device proof. Seat holds also last only a couple of minutes. Automating checkout would mean getting around those protections, so the alerts link to Star Cineplex's official seat page with the suggested seats. For example, if the API updates at 10:10:10 AM just after a scheduled check, the next check should detect it around 10:11 AM. A one-minute schedule means detection may take up to about one minute **after the public API reflects a sale**, plus any delay in Star Cineplex publishing it and notification delivery. It cannot guarantee a same-second alert.
 
 If sending an owner Telegram alert or the email relay fails, that channel is left pending and tried again on the next scheduled check. If a provider accepted a message but its response was lost, a retry can produce a duplicate. Keeping both Telegram and email working provides two independent delivery paths, but neither a cron service nor messaging providers can guarantee 100% delivery.
 
@@ -183,7 +192,7 @@ Telegram should return `ok: true`. Then test the public flow from the dashboard:
 1. Enter an email address you control and complete the Turnstile check.
 2. Open the confirmation email, click its link, then press **Confirm subscription** on the page.
 3. To also receive Telegram messages, click **Connect Telegram** and press **Start** in the bot. Email alerts work even if you skip Telegram.
-4. Use the unsubscribe link in any alert email to remove that subscriber.
+4. Use the manage link in any alert email to change movies, stop messages, or unsubscribe. In Telegram, send `/stop` to the bot.
 
 Friends need only use the dashboard signup form and start the bot from their own confirmation link. Do not send them the bot token, webhook secret, Apps Script URL/secret, or test key. The Gmail account's recipient quota applies to all subscriber emails; each signup is capped at one confirmation email per ten minutes.
 
@@ -220,4 +229,5 @@ This checks API connectivity and filtering. Review the Worker logs in Cloudflare
 - The Worker cannot open a browser on your personal computer. It sends official seat-page links in Telegram and email.
 - Star Cineplex controls when its public API reflects tickets. There is no public release webhook identified; polling faster than once per minute is not configured and could unnecessarily burden the cinema's API.
 - Email delivery depends on your Google account's Apps Script quotas and authorization. The Worker reports delivery errors in its logs.
-- Public signup is limited to 50 subscriber records and depends on a configured Turnstile widget and a registered Telegram webhook. Google account sending quotas may be lower than the subscriber limit.
+- Public signup is limited to 50 subscriber records and depends on a configured Turnstile widget and a registered Telegram webhook. Google account sending quotas may be lower than the subscriber limit. Subscribers watching now-showing movies can receive several alerts a day, which uses more of that email quota. If the relay fails, for example because the quota is used up, subscriber emails are retried on later checks. Telegram is unaffected.
+- Seat suggestions come from the public availability at the moment of the alert. They can be taken by the time you open the seat page. At most 8 shows' seat maps are read per check.

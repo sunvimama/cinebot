@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { dhakaDateTime, eligibleShows } from "../src/index.js";
+import {
+  bestSeats,
+  dhakaDateTime,
+  eligibleShows,
+  watchableMovies,
+} from "../src/index.js";
 
 const movieId = "movie-test";
 const orgId = "0ab00001-0000-0000-0000-000000000001";
@@ -43,6 +48,32 @@ function memoryKV(initial = []) {
       };
     },
   };
+}
+
+// Three rows (A-C) of four seats; every seat free unless listed in `taken`.
+function seatGrid(taken = [], { aisleAfter = null } = {}) {
+  const seats = [];
+  for (const row of ["A", "B", "C"]) {
+    for (let number = 1; number <= 4; number += 1) {
+      const label = `${row}${number}`;
+      seats.push({
+        seatId: label,
+        label,
+        row,
+        column: aisleAfter !== null && number > aisleAfter ? number + 1 : number,
+        width: 1,
+        category: "regular",
+        status: taken.includes(label) ? "Booked" : "Available",
+        onlineLocked: false,
+        onlineHold: false,
+      });
+    }
+  }
+  return seats;
+}
+
+function futureDate(days = 2) {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 test("Dhaka clock uses Bangladesh local date and time", () => {
@@ -196,6 +227,9 @@ test("scheduled detection emails a newly released show once", async () => {
         { id: "venue", ownerOrgId: orgId, name: { en: "Test Cinema" } },
       ]);
     }
+    if (url.endsWith("/released-show/availability")) {
+      return Response.json({ seats: seatGrid() });
+    }
     if (url.startsWith("https://api.telegram.org/")) {
       const body = JSON.parse(options.body);
       notifications.push({ channel: "telegram", body });
@@ -231,7 +265,7 @@ test("scheduled detection emails a newly released show once", async () => {
 
     assert.deepEqual(
       notifications.map(({ channel }) => channel),
-      ["telegram", "telegram", "email", "email"],
+      ["telegram", "email", "telegram", "email"],
     );
     assert.deepEqual(
       notifications.filter(({ channel }) => channel === "telegram")
@@ -246,6 +280,11 @@ test("scheduled detection emails a newly released show once", async () => {
       subscriberEmail.body.deliveries[0].text,
       /https:\/\/watcher\.example\/api\/unsubscribe\?token=/,
     );
+    assert.match(
+      subscriberEmail.body.deliveries[0].text,
+      /https:\/\/watcher\.example\/manage#token=a{40}/,
+    );
+    assert.match(subscriberEmail.body.deliveries[0].text, /Suggested seats \(together, near the middle, regular\): B2, B3/);
     const state = JSON.parse(storedState.values.get("notification-state-v1"));
     assert.deepEqual(state.telegram, ["released-show"]);
     assert.deepEqual(state.email, ["released-show"]);
@@ -543,6 +582,248 @@ test("signup refuses rejected or off-host Turnstile tokens", async () => {
     assert.equal(offHostResult.ok, false);
     assert.equal(kv.values.size, 0);
     assert.equal(relayCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("best seats prefers a side-by-side block in the middle of the hall", () => {
+  assert.deepEqual(bestSeats(seatGrid(), 2), {
+    labels: ["B2", "B3"],
+    together: true,
+    category: "regular",
+  });
+  // Middle taken: the next best block wins.
+  assert.deepEqual(bestSeats(seatGrid(["B2", "B3"]), 2).labels, ["A2", "A3"]);
+});
+
+test("best seats does not join seats across an aisle and falls back to any seats", () => {
+  // Aisle between seat 2 and 3 in every row, and only single seats left on
+  // each side of the aisle: no pair together is possible.
+  const seats = seatGrid(
+    ["A1", "A4", "B1", "B4", "C1", "C4"],
+    { aisleAfter: 2 },
+  ).map((seat) => (["A2", "C3"].includes(seat.label) ? { ...seat, status: "Booked" } : seat));
+  const result = bestSeats(seats, 2);
+  assert.equal(result.together, false);
+  assert.deepEqual(result.labels.sort(), ["B2", "B3"]);
+  assert.equal(bestSeats(seatGrid(), 13), null);
+});
+
+test("movie list offers now-showing and coming-soon movies only", () => {
+  const base = { organizerSlug: "star-cineplex", approvalStatus: "Approved" };
+  const movies = watchableMovies([
+    { ...base, id: "1", slug: "now", title: { en: "Now" }, isNowShowing: true },
+    { ...base, id: "2", slug: "soon", title: { en: "Soon" }, isUpcoming: true },
+    { ...base, id: "3", slug: "old", title: { en: "Old" }, isNowShowing: true, manuallyArchivedAtUtc: "2026-01-01" },
+    { ...base, id: "4", slug: "neither", title: { en: "Neither" } },
+    { ...base, id: "5", slug: "other", organizerSlug: "other", isNowShowing: true },
+  ]);
+  assert.deepEqual(movies.map(({ slug, status }) => [slug, status]), [
+    ["now", "now-showing"],
+    ["soon", "coming-soon"],
+  ]);
+});
+
+function catalogueFetch({ shows, extra = () => null, log = [] }) {
+  return async (input, options = {}) => {
+    const url = String(input);
+    const custom = await extra(url, options);
+    if (custom) return custom;
+    if (url.endsWith("/catalog/api/movies")) {
+      return Response.json([
+        { id: movieId, slug: "avengers-doomsday", organizerSlug: "star-cineplex", isUpcoming: true, title: { en: "Avengers: Doomsday" } },
+        { id: "dune-id", slug: "dune-part-three", organizerSlug: "star-cineplex", isNowShowing: true, title: { en: "Dune: Part Three" } },
+      ]);
+    }
+    if (url.endsWith("/inventory/api/shows")) return Response.json(shows());
+    if (url.endsWith("/catalog/api/venues")) {
+      return Response.json([{ id: "venue", ownerOrgId: orgId, name: { en: "Test Cinema" } }]);
+    }
+    if (url.includes("/availability")) return Response.json({ seats: seatGrid() });
+    if (url.startsWith("https://api.telegram.org/")) {
+      log.push({ channel: "telegram", body: JSON.parse(options.body) });
+      return Response.json({ ok: true });
+    }
+    if (url === "https://script.example/relay") {
+      log.push({ channel: "email", body: JSON.parse(options.body) });
+      return Response.json({ ok: true });
+    }
+    throw new Error(`Unexpected request to ${url}`);
+  };
+}
+
+test("subscribers get alerts only for the movies they chose and the channels left on", async () => {
+  const originalFetch = globalThis.fetch;
+  const log = [];
+  const watcher = {
+    email: "dune@example.com",
+    active: true,
+    emailVerified: true,
+    telegramChatId: "dune-chat",
+    unsubscribeToken: "c".repeat(40),
+    movies: ["dune-part-three"],
+    seats: 1,
+  };
+  const emailOff = {
+    ...watcher,
+    email: "quiet@example.com",
+    telegramChatId: "quiet-chat",
+    unsubscribeToken: "d".repeat(40),
+    emailAlerts: false,
+  };
+  const doomsdayOnly = {
+    ...watcher,
+    email: "doom@example.com",
+    telegramChatId: "doom-chat",
+    unsubscribeToken: "e".repeat(40),
+    movies: ["avengers-doomsday"],
+  };
+  const kv = memoryKV([
+    ["subscriber:1", JSON.stringify(watcher)],
+    ["subscriber:2", JSON.stringify(emailOff)],
+    ["subscriber:3", JSON.stringify(doomsdayOnly)],
+  ]);
+  const existing = show("dune-existing", { movieId: "dune-id", date: futureDate(), time: "15:00" });
+  let shows = [existing];
+  globalThis.fetch = catalogueFetch({ shows: () => shows, log });
+  const env = {
+    DOOMSDAY_STATE: kv,
+    TELEGRAM_BOT_TOKEN: "bot-token",
+    TELEGRAM_CHAT_ID: "owner-chat",
+    EMAIL_WEBHOOK_URL: "https://script.example/relay",
+    EMAIL_WEBHOOK_SECRET: "relay-secret",
+    PUBLIC_BASE_URL: "https://watcher.example",
+  };
+
+  try {
+    // First run only records shows that were already on sale.
+    await worker.scheduled({}, env);
+    assert.equal(log.length, 0);
+
+    shows = [existing, show("dune-new", { movieId: "dune-id", date: futureDate(), time: "18:00" })];
+    await worker.scheduled({}, env);
+    await worker.scheduled({}, env);
+
+    const telegramChats = log.filter(({ channel }) => channel === "telegram").map(({ body }) => body.chat_id);
+    assert.deepEqual(telegramChats.sort(), ["dune-chat", "quiet-chat"]);
+    const emails = log.filter(({ channel }) => channel === "email");
+    assert.equal(emails.length, 1);
+    assert.deepEqual(emails[0].body.deliveries.map(({ to }) => to), ["dune@example.com"]);
+    const text = emails[0].body.deliveries[0].text;
+    assert.match(text, /Dune: Part Three/);
+    assert.match(text, /shows\/dune-new\/seats/);
+    assert.doesNotMatch(text, /dune-existing/);
+    assert.match(text, /Suggested seats \(together, near the middle, regular\): B2/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("manage link changes movies, stops alerts, and unsubscribes", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = catalogueFetch({ shows: () => [] });
+  const token = "f".repeat(40);
+  const kv = memoryKV([
+    ["subscriber:hash", JSON.stringify({
+      email: "friend@example.com",
+      active: true,
+      emailVerified: true,
+      telegramChatId: "123",
+      unsubscribeToken: token,
+    })],
+    [`unsubscribe:${token}`, "hash"],
+  ]);
+  const env = { DOOMSDAY_STATE: kv, PUBLIC_BASE_URL: "https://watcher.example" };
+  const manage = (body) => worker.fetch(new Request("https://watcher.example/api/manage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token, ...body }),
+  }), env);
+
+  try {
+    const current = await (await manage({ action: "get" })).json();
+    assert.deepEqual(current.subscriber, {
+      email: "friend@example.com",
+      movies: ["avengers-doomsday"],
+      seats: 2,
+      emailAlerts: true,
+      telegramAlerts: true,
+      telegramConnected: true,
+    });
+
+    const rejected = await manage({
+      action: "save",
+      movies: ["not-a-real-movie"],
+      emailAlerts: true,
+      telegramAlerts: true,
+      seats: 2,
+    });
+    assert.equal(rejected.status, 400);
+
+    const saved = await (await manage({
+      action: "save",
+      movies: ["dune-part-three"],
+      emailAlerts: false,
+      telegramAlerts: true,
+      seats: 4,
+    })).json();
+    assert.equal(saved.ok, true);
+    const stored = JSON.parse(kv.values.get("subscriber:hash"));
+    assert.deepEqual(stored.movies, ["dune-part-three"]);
+    assert.equal(stored.emailAlerts, false);
+    assert.equal(stored.seats, 4);
+
+    const wrongToken = await worker.fetch(new Request("https://watcher.example/api/manage", {
+      method: "POST",
+      body: JSON.stringify({ token: "0".repeat(40), action: "get" }),
+    }), env);
+    assert.equal(wrongToken.status, 404);
+
+    const gone = await (await manage({ action: "unsubscribe" })).json();
+    assert.equal(gone.ok, true);
+    assert.equal(kv.values.has("subscriber:hash"), false);
+    assert.equal(kv.values.has(`unsubscribe:${token}`), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Telegram /stop disconnects the chat and keeps email alerts", async () => {
+  const originalFetch = globalThis.fetch;
+  const log = [];
+  globalThis.fetch = catalogueFetch({ shows: () => [], log });
+  const kv = memoryKV([
+    ["subscriber:" + "9".repeat(64), JSON.stringify({
+      email: "friend@example.com",
+      active: true,
+      emailVerified: true,
+      telegramChatId: "555",
+      unsubscribeToken: "a".repeat(40),
+    })],
+  ]);
+  // The command looks the record up by the email's hash.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("friend@example.com"));
+  const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  kv.values.set(`subscriber:${hash}`, kv.values.get("subscriber:" + "9".repeat(64)));
+  kv.values.delete("subscriber:" + "9".repeat(64));
+
+  try {
+    const response = await worker.fetch(new Request("https://watcher.example/api/telegram-webhook", {
+      method: "POST",
+      headers: { "x-telegram-bot-api-secret-token": "webhook-secret" },
+      body: JSON.stringify({ message: { chat: { id: 555, type: "private" }, text: "/stop" } }),
+    }), {
+      DOOMSDAY_STATE: kv,
+      TELEGRAM_BOT_TOKEN: "bot-token",
+      TELEGRAM_WEBHOOK_SECRET: "webhook-secret",
+      PUBLIC_BASE_URL: "https://watcher.example",
+    });
+    assert.equal(response.status, 200);
+    const stored = JSON.parse(kv.values.get(`subscriber:${hash}`));
+    assert.equal(stored.telegramChatId, null);
+    assert.equal(stored.active, true);
+    assert.match(log[0].body.text, /Telegram alerts are stopped/);
   } finally {
     globalThis.fetch = originalFetch;
   }

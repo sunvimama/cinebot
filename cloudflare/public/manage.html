@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#13121b">
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+    >
+    <title>Manage alerts · Doomsday Watch</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/manage.js" defer></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Doomsday Watch home">
+          <span class="brand-mark" aria-hidden="true">✦</span>
+          <span>DOOMSDAY <span class="brand-light">WATCH</span></span>
+        </a>
+        <span class="topbar-note">MANAGE ALERTS</span>
+      </header>
+
+      <main class="manage-main">
+        <p class="eyebrow">YOUR SUBSCRIPTION</p>
+        <h1 class="manage-title">Manage your alerts</h1>
+        <p id="manage-status" class="manage-intro" role="status" aria-live="polite">Loading your settings…</p>
+
+        <form id="prefs-form" class="manage-form" hidden>
+          <section class="signup-panel manage-panel" aria-labelledby="channels-heading">
+            <div class="signup-copy">
+              <h2 id="channels-heading">Messages</h2>
+              <p>Turn off a channel to stop those messages without losing your movie list.</p>
+            </div>
+            <div class="signup-form">
+              <label class="toggle"><input id="email-alerts" type="checkbox"> <span>Email alerts to <strong id="subscriber-email"></strong></span></label>
+              <label class="toggle"><input id="telegram-alerts" type="checkbox"> <span>Telegram alerts</span></label>
+              <p id="telegram-state" class="signup-note"></p>
+              <button id="telegram-button" class="secondary-button" type="button"></button>
+              <label for="seats">Seats to suggest</label>
+              <select id="seats">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+                <option value="10">10</option>
+              </select>
+            </div>
+          </section>
+
+          <section class="signup-panel manage-panel" aria-labelledby="movies-heading">
+            <div class="signup-copy">
+              <h2 id="movies-heading">Movies</h2>
+              <p>Tick a movie to get alerts for it. Untick it to cancel alerts for that movie.</p>
+            </div>
+            <fieldset class="movie-picker">
+              <legend>Movies to watch</legend>
+              <div id="movie-options" class="movie-options"></div>
+            </fieldset>
+          </section>
+
+          <div class="manage-actions">
+            <button id="save-button" class="primary-button" type="submit">Save changes</button>
+            <button id="unsubscribe-button" class="danger-button" type="button">Unsubscribe from everything</button>
+          </div>
+        </form>
+      </main>
+
+      <footer class="footer">
+        <span>KEEP THIS PAGE'S LINK PRIVATE</span>
+        <a href="/">BACK TO THE WATCHER</a>
+      </footer>
+    </div>
+  </body>
+</html>

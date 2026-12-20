@@ -521,6 +521,154 @@ h2 {
   color: var(--subtle);
 }
 
+.signup-form select {
+  min-width: 90px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--night);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.movie-picker {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.movie-picker legend {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.movie-options {
+  display: grid;
+  gap: 12px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--night);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.movie-group {
+  display: grid;
+  gap: 6px;
+}
+
+.movie-group-title {
+  margin: 0;
+  color: var(--accent-hot);
+  font-family: "DM Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.movie-option,
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.signup-form .toggle {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.movie-option input,
+.toggle input {
+  accent-color: var(--accent);
+}
+
+.movie-option small {
+  color: var(--subtle);
+  font-size: 10px;
+}
+
+.manage-main {
+  padding: 48px 0 60px;
+}
+
+.manage-title {
+  margin-bottom: 10px;
+  font-size: clamp(28px, 5vw, 42px);
+}
+
+.manage-intro {
+  margin-bottom: 26px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.manage-intro.error {
+  color: var(--error);
+}
+
+.manage-intro.success {
+  color: var(--good);
+}
+
+.manage-panel .movie-options {
+  max-height: 380px;
+}
+
+.manage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.primary-button,
+.secondary-button,
+.danger-button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.signup-form .secondary-button,
+.secondary-button {
+  min-height: 34px;
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink);
+}
+
+.primary-button {
+  background: var(--accent);
+  color: #211b2a;
+}
+
+.danger-button {
+  border-color: rgba(255, 143, 145, 0.45);
+  background: transparent;
+  color: var(--error);
+}
+
+.primary-button:disabled,
+.secondary-button:disabled,
+.danger-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 .test-copy .eyebrow {
   margin-bottom: 8px;
 }
